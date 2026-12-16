@@ -1,124 +1,94 @@
 <p align="center">
-  <img src="./build/icon.png" width="112" height="112" alt="DNF 蚊子腿领奖助手图标" />
+  <img src="./assets/icon.png" width="112" height="112" alt="DNF 蚊子腿领奖助手图标" />
 </p>
 
 # DNF 蚊子腿领奖助手 (DNF Helper)
 
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)
-[![Build Windows EXE](https://github.com/TimeEternal/dnf-helper/actions/workflows/build-windows.yml/badge.svg)](https://github.com/TimeEternal/dnf-helper/actions/workflows/build-windows.yml)
-[![Electron](https://img.shields.io/badge/Electron-35-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
-[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Build Windows & Android](https://github.com/TimeEternal/dnf-helper/actions/workflows/build.yml/badge.svg)](https://github.com/TimeEternal/dnf-helper/actions/workflows/build.yml)
+[![Flutter](https://img.shields.io/badge/Flutter-Windows%20%2B%20Android-02569B?logo=flutter&logoColor=white)](https://flutter.dev/)
 
-一款基于 **Electron + React + TypeScript** 构建的 Windows 桌面端 DNF（地下城与勇士）网页活动与 DNF 助手日常福利自动领取工具。  
-所有 QQ 登录凭据与 Cookie **仅保存在本机 Electron 隔离分区**，纯本地直连腾讯官方接口，不经过任何第三方服务器。
+一款基于 **Flutter（Windows + Android 双端共用一套代码）** 构建的 DNF（地下城与勇士）网页活动与 DNF 助手日常福利自动领取工具。  
+所有 QQ 登录凭据与 Cookie **仅保存在本机应用私有目录**，纯本地直连腾讯官方接口，不经过任何第三方服务器。
 
 ---
 
 ## 核心特性
 
-- **QQ 一码双登**：扫一次官方 QQ 二维码，同时完成 **DNF 官网活动（AMS / IDE）** 与 **DNF 助手（App）** 双端登录，自动持久化 Cookie，免去每次重启重复扫码。
-- **区服与角色智能绑定**：自动同步官方全大区列表，支持级联下拉选区选角色及「全服自动找角色」；执行需要绑角的网页活动时自动检测并绑定你保存的默认角色（`ide_bind`）。
+- **Windows & Android 响应式双端 UI**：
+  - **Windows 桌面端**：左侧精简导航栏 + 活动列表与实时执行日志左右分栏，支持窗口自适应；
+  - **Android 移动端**：底部导航栏 + 活动分类筛选 + 可展开实时战报底栏，单手即可一键领取；
+  - 支持 **暗黑 / 浅色 / 跟随系统** 三种主题切换。
+- **QQ 一码双登**：通过内置 WebView 扫一次官方 QQ 二维码（手机端亦可切换账号密码/快捷授权），同时完成 **DNF 官网活动（AMS / IDE）** 与 **DNF 助手（App）** 双端登录与本地 Cookie 持久化。
+- **区服与角色智能绑定**：自动同步官方全大区列表，支持级联选区选角及 **6 并发全服自动找角色**；执行需要绑角的网页活动时自动检测并绑定默认角色（`ide_bind`）。
 - **DNF 助手 · 编年有礼 4.0 全自动**：
   - 自动解析助手 10 位 `uniqueRoleId`；
-  - 自动完成并上报未完成的非游戏内日常/周常行为任务（查看地区排行榜、分享周报、浏览资讯/动态、访问圈子等）；
-  - 自动领取个人与搭档任务经验；
-  - 自动完成「DNF 助手签到」、领取当日签到礼包与月累签奖励；
-  - 调用 4.0 `/peak/batchSend/basic` 一键领取「领奖励」界面全部已解锁等级奖励。
-- **内置多协议通用领奖引擎**：支持腾讯 `AMS`、`IDE (x6m5/comm)`、`ide_bind`、`心悦 Ceiba`、`编年有礼 4.0 (dzhu.qq.com)` 以及通用自定义 HTTP 请求，自动计算动态 `g_tk` 与 HMAC 签名，支持智能退避重试与结果归类。
-- **内置活动抓包采集器**：可直接在软件内打开任意新活动页面，自动拦截捕获 `iActivityId` / `iFlowId` / `iChartId` / `sIdeToken`，一键生成可复用的领奖步骤，无需手动抓包。
-- **本地实时日志与战报**：实时展示执行日志与本次战报，同时落盘到 `logs/app.log` 与 `logs/latest-run.log` 便于排查。
+  - 自动上报未完成的非游戏内日常/周常行为任务（排行、圈子、分享、浏览等）；
+  - 自动领取个人与搭档任务经验、助手每日签到礼包与月累签奖励；
+  - 调用 `/peak/batchSend/basic` 一键领取全部已解锁等级奖励。
+- **多协议通用领奖引擎**：支持 `AMS`、`IDE (x6m5/comm)`、`ide_bind`、`心悦 Ceiba`、`编年有礼 4.0 (dzhu.qq.com)` 以及自定义 `HTTP` 请求，自动计算动态 `g_tk` 与 HMAC-SHA1 签名，支持随机延迟与频控退避重试。
+- **跨端内置活动采集器**：在 Windows（WebView2）与 Android（Android WebView）中均可直接打开任意 DNF 活动页，通过注入拦截器自动捕获 `iActivityId` / `iFlowId` / `iChartId` / `sIdeToken` / `Ceiba`，一键保存为可复用规则。
 
 ---
 
-## 快速使用（Windows 绿色免安装版）
+## 快速开始（本地开发与构建）
 
-1. 前往本仓库右侧 **[Releases](https://github.com/TimeEternal/dnf-helper/releases)**（或在 **[Actions](https://github.com/TimeEternal/dnf-helper/actions/workflows/build-windows.yml)** 最新一次成功构建的 Artifacts 中）下载 `DNF-Helper-*-win-x64-portable.exe`。
-2. 双击直接运行（单文件绿色免安装，配置文件默认保存在 `%APPDATA%\dnf-helper\dnf-helper-data.json`）。
-3. 首次启动流程：
-   - 进入 **「QQ 账号」** 页 → 点击 **「QQ 一码双登（官网+助手）」** 并使用手机 QQ 扫码确认；
-   - 选择你的 **大区 / 服务器 / 领奖角色** 并保存；
-   - 回到 **「一键领奖」** 页，勾选需要执行的活动，点击 **「一键全部执行」** 或单个活动右侧的 **▶** 即可！
-
-> **提示**：DNF 助手采用单端登录机制，若你在手机或模拟器上重新登录了 DNF 助手，桌面端助手 `token` 会失效，在「QQ 账号」页重新点一次「QQ 一码双登」即可刷新。
-
----
-
-## 技术栈与项目结构
-
-- **框架**：Electron 35 + electron-vite 3 + React 19 + Tailwind CSS 4 + TypeScript 5.8
-- **测试**：Vitest 3
-- **打包**：electron-builder（Windows x64 Portable 单文件 `.exe`）
-
-```text
-dnfhelper/
-├── .github/workflows/
-│   └── build-windows.yml      # GitHub Actions 自动测试并打包 Windows 绿色版 .exe
-├── src/
-│   ├── main/
-│   │   ├── auth/              # QQ 一码双登、Cookie 持久化与多域同步、Node 原生网络请求
-│   │   ├── capture/           # 内置活动页面抓包采集器
-│   │   ├── dnf/               # 官方区服/角色查询、编年有礼 4.0 自动化引擎
-│   │   ├── engine/            # 通用 AMS / IDE / ide_bind / Ceiba / HTTP 执行引擎与响应解析器
-│   │   ├── ipc/               # Electron 主进程 IPC 路由
-│   │   ├── logger/            # 本地文件日志 (app.log / latest-run.log)
-│   │   └── store/             # 本地持久化配置与内置活动清单
-│   ├── preload/               # 安全的 ContextBridge API 暴露
-│   ├── renderer/              # React + Tailwind 前端界面（一键领奖 / 活动采集器 / QQ 账号）
-│   └── shared/                # 主进程与渲染进程共享类型与 g_tk 算法
-└── tests/                     # Vitest 单元测试
-```
-
----
-
-## 本地开发与自行打包
-
-环境要求：Node.js >= 20、pnpm >= 9。
+环境要求：Flutter >= 3.38（Dart >= 3.10）、JDK 17、Android SDK（构建 Android）、Visual Studio C++ 桌面开发工具与 Windows 开发者模式（构建 Windows）。
 
 ```bash
-# 1. 安装依赖
-pnpm install
+# 1. 拉取依赖
+flutter pub get
 
-# 2. 启动开发模式
-pnpm dev
+# 2. 静态检查与单元测试
+flutter analyze
+flutter test
 
-# 3. 类型检查与单元测试
-pnpm typecheck
-pnpm test
+# 3. 运行（Windows 或已连接的 Android 设备）
+flutter run -d windows
+flutter run -d android
 
-# 4. 构建生产产物
-pnpm build
-
-# 5. 打包 Windows 免安装绿色版 .exe（输出到 release/ 目录）
-pnpm dist:win
+# 4. 打包双端发布版本
+flutter build apk --release
+flutter build windows --release
 ```
 
 ---
 
-## 自动构建与发布（GitHub Actions）
+## 项目结构
 
-仓库已内置 [build-windows.yml](.github/workflows/build-windows.yml)：
-
-- **每次推送到 `main` 分支** 或在 Actions 页面点击 **Run workflow**：自动在 `windows-latest` 执行 `typecheck → test → build → electron-builder`，并将生成的 `DNF-Helper-*-win-x64-portable.exe` **自动发布/覆盖更新到 `latest` GitHub Release**（同时也会上传一份到 Workflow Artifact）。
-- **推送正式版本标签（如 `v0.1.0`）**：自动构建并创建对应的永久版本 **GitHub Release**，附上可直接运行的 `.exe` 文件与自动生成的更新日志：
-  ```bash
-  git tag v0.1.0
-  git push origin v0.1.0
-  ```
+```text
+lib/
+├── main.dart                         # 应用入口与主题切换
+├── domain/models/                    # 账号、活动、步骤、执行结果领域模型
+├── data/services/
+│   ├── gtk_utils.dart                # Times33 g_tk / hash33 / 模板变量插值
+│   ├── cookie_jar_store.dart         # 本地持久化 CookieJar 与多域镜像同步
+│   ├── direct_http_client.dart       # 直连 HttpClient（支持 UTF-8 / GBK 解码）
+│   ├── auth_service.dart             # QQ 一码双登、OpenSDK 签名、pt4 静默换票
+│   ├── server_role_service.dart      # 官方区服树解析、ACI 查角与全服并发扫描
+│   ├── chronicle_engine.dart         # DNF 助手 · 编年有礼 4.0 全自动协议引擎
+│   ├── ams_engine.dart               # 通用 AMS / IDE / ide_bind / Ceiba / HTTP 引擎
+│   ├── activity_runner.dart          # 批量任务调度器（随机延迟、重试、中止）
+│   ├── response_parser.dart          # 腾讯多网关响应归类与道具战报提取
+│   ├── request_analyzer.dart         # 活动接口抓包规则识别器
+│   ├── builtin_activities.dart       # 内置活动规则与常用官方入口
+│   ├── config_store.dart             # 本地 JSON 配置与历史战报持久化
+│   └── file_logger.dart              # 本地日志文件落盘
+└── ui/
+    ├── app_controller.dart           # 统一状态管理（ChangeNotifier）
+    ├── core/                         # 设计系统主题、WebView Cookie 同步与抓包脚本
+    └── features/
+        ├── shell/                    # 响应式双端导航壳层
+        ├── dashboard/                # 一键领奖大厅、实时日志与活动编辑器
+        ├── sniffer/                  # 内置活动抓包采集器
+        ├── account/                  # QQ 账号、角色绑定、主题与高级诊断
+        └── auth/                     # 内置 QQ 登录 WebView 页
+```
 
 ---
 
 ## 开源协议（禁止商用）
 
 本项目采用 **[知识共享 署名-非商业性使用-相同方式共享 4.0 国际许可协议 (CC BY-NC-SA 4.0)](./LICENSE)** 开源：
-
-- **允许**：个人免费下载、使用、学习、修改与非商业性质的分享；
-- **必须**：保留原作者署名，任何基于本项目的修改或衍生作品必须以相同的 **CC BY-NC-SA 4.0** 协议继续开源；
-- **严禁**：**任何形式的商业用途**（包括但不限于打包售卖、收费代领、加壳引流变现、闭源商业集成等）。
-
----
-
-## 免责声明
-
-- 本工具仅模拟用户正常访问腾讯官方活动页面的 HTTP 请求，不修改任何游戏客户端内存或本地游戏文件，不涉及任何游戏内挂机或破坏平衡功能。
-- 本项目仅供个人学习 Electron、TypeScript 与网络协议调试之用，严禁用于批量黑产、恶意刷取或其他违反游戏用户协议的行为；使用本工具产生的一切后果由使用者自行承担。
+- 允许个人免费下载、使用、学习、修改与非商业性质分享；
+- 严禁任何形式的商业用途（打包售卖、收费代领、闭源商业集成等）。

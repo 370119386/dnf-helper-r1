@@ -1,0 +1,267 @@
+import 'account_models.dart';
+import 'activity_models.dart';
+
+enum StepOutcome {
+  success,
+  alreadyClaimed,
+  notQualified,
+  authExpired,
+  rateLimited,
+  error,
+  skipped;
+
+  String get wireValue => switch (this) {
+        StepOutcome.success => 'success',
+        StepOutcome.alreadyClaimed => 'already_claimed',
+        StepOutcome.notQualified => 'not_qualified',
+        StepOutcome.authExpired => 'auth_expired',
+        StepOutcome.rateLimited => 'rate_limited',
+        StepOutcome.error => 'error',
+        StepOutcome.skipped => 'skipped',
+      };
+
+  static StepOutcome fromWire(String raw) => switch (raw) {
+        'success' => StepOutcome.success,
+        'already_claimed' => StepOutcome.alreadyClaimed,
+        'not_qualified' => StepOutcome.notQualified,
+        'auth_expired' => StepOutcome.authExpired,
+        'rate_limited' => StepOutcome.rateLimited,
+        'skipped' => StepOutcome.skipped,
+        _ => StepOutcome.error,
+      };
+}
+
+class StepExecutionResult {
+  const StepExecutionResult({
+    required this.stepId,
+    required this.stepName,
+    required this.activityId,
+    required this.activityName,
+    required this.outcome,
+    required this.retCode,
+    required this.message,
+    required this.rewards,
+    required this.rawPreview,
+    required this.durationMs,
+    required this.timestamp,
+  });
+
+  final String stepId;
+  final String stepName;
+  final String activityId;
+  final String activityName;
+  final StepOutcome outcome;
+  final String? retCode;
+  final String message;
+  final List<String> rewards;
+  final String rawPreview;
+  final int durationMs;
+  final String timestamp;
+
+  Map<String, dynamic> toJson() => {
+        'stepId': stepId,
+        'stepName': stepName,
+        'activityId': activityId,
+        'activityName': activityName,
+        'outcome': outcome.wireValue,
+        'retCode': retCode,
+        'message': message,
+        'rewards': rewards,
+        'rawPreview': rawPreview,
+        'durationMs': durationMs,
+        'timestamp': timestamp,
+      };
+
+  factory StepExecutionResult.fromJson(Map<String, dynamic> json) =>
+      StepExecutionResult(
+        stepId: (json['stepId'] ?? '').toString(),
+        stepName: (json['stepName'] ?? '').toString(),
+        activityId: (json['activityId'] ?? '').toString(),
+        activityName: (json['activityName'] ?? '').toString(),
+        outcome: StepOutcome.fromWire((json['outcome'] ?? 'error').toString()),
+        retCode: json['retCode']?.toString(),
+        message: (json['message'] ?? '').toString(),
+        rewards: (json['rewards'] is List)
+            ? (json['rewards'] as List).map((e) => e.toString()).toList()
+            : const [],
+        rawPreview: (json['rawPreview'] ?? '').toString(),
+        durationMs:
+            json['durationMs'] is num ? (json['durationMs'] as num).toInt() : 0,
+        timestamp: (json['timestamp'] ?? '').toString(),
+      );
+}
+
+class RunSummary {
+  const RunSummary({
+    required this.runId,
+    required this.startedAt,
+    required this.finishedAt,
+    required this.accountUin,
+    required this.totalSteps,
+    required this.successCount,
+    required this.alreadyClaimedCount,
+    required this.notQualifiedCount,
+    required this.errorCount,
+    required this.authExpired,
+    required this.rewards,
+    required this.results,
+  });
+
+  final String runId;
+  final String startedAt;
+  final String finishedAt;
+  final String? accountUin;
+  final int totalSteps;
+  final int successCount;
+  final int alreadyClaimedCount;
+  final int notQualifiedCount;
+  final int errorCount;
+  final bool authExpired;
+  final List<String> rewards;
+  final List<StepExecutionResult> results;
+
+  Map<String, dynamic> toJson() => {
+        'runId': runId,
+        'startedAt': startedAt,
+        'finishedAt': finishedAt,
+        'accountUin': accountUin,
+        'totalSteps': totalSteps,
+        'successCount': successCount,
+        'alreadyClaimedCount': alreadyClaimedCount,
+        'notQualifiedCount': notQualifiedCount,
+        'errorCount': errorCount,
+        'authExpired': authExpired,
+        'rewards': rewards,
+        'results': results.map((r) => r.toJson()).toList(),
+      };
+
+  factory RunSummary.fromJson(Map<String, dynamic> json) => RunSummary(
+        runId: (json['runId'] ?? '').toString(),
+        startedAt: (json['startedAt'] ?? '').toString(),
+        finishedAt: (json['finishedAt'] ?? '').toString(),
+        accountUin: json['accountUin']?.toString(),
+        totalSteps:
+            json['totalSteps'] is num ? (json['totalSteps'] as num).toInt() : 0,
+        successCount: json['successCount'] is num
+            ? (json['successCount'] as num).toInt()
+            : 0,
+        alreadyClaimedCount: json['alreadyClaimedCount'] is num
+            ? (json['alreadyClaimedCount'] as num).toInt()
+            : 0,
+        notQualifiedCount: json['notQualifiedCount'] is num
+            ? (json['notQualifiedCount'] as num).toInt()
+            : 0,
+        errorCount:
+            json['errorCount'] is num ? (json['errorCount'] as num).toInt() : 0,
+        authExpired: json['authExpired'] == true,
+        rewards: json['rewards'] is List
+            ? (json['rewards'] as List).map((e) => e.toString()).toList()
+            : const [],
+        results: json['results'] is List
+            ? (json['results'] as List)
+                .whereType<Map<String, dynamic>>()
+                .map(StepExecutionResult.fromJson)
+                .toList()
+            : const [],
+      );
+}
+
+enum RunLogLevel { info, success, warn, error }
+
+class RunLogEvent {
+  const RunLogEvent({
+    required this.runId,
+    required this.level,
+    required this.timestamp,
+    this.activityName,
+    this.stepName,
+    required this.message,
+    this.result,
+  });
+
+  final String runId;
+  final RunLogLevel level;
+  final String timestamp;
+  final String? activityName;
+  final String? stepName;
+  final String message;
+  final StepExecutionResult? result;
+}
+
+class AppSettings {
+  const AppSettings({
+    this.minDelayMs = 900,
+    this.maxDelayMs = 1600,
+    this.defaultMaxRetries = 2,
+    this.stopOnAuthExpired = true,
+    this.themeMode = 'dark',
+  });
+
+  final int minDelayMs;
+  final int maxDelayMs;
+  final int defaultMaxRetries;
+  final bool stopOnAuthExpired;
+  final String themeMode; // 'dark' | 'light' | 'system'
+
+  AppSettings copyWith({
+    int? minDelayMs,
+    int? maxDelayMs,
+    int? defaultMaxRetries,
+    bool? stopOnAuthExpired,
+    String? themeMode,
+  }) {
+    return AppSettings(
+      minDelayMs: minDelayMs ?? this.minDelayMs,
+      maxDelayMs: maxDelayMs ?? this.maxDelayMs,
+      defaultMaxRetries: defaultMaxRetries ?? this.defaultMaxRetries,
+      stopOnAuthExpired: stopOnAuthExpired ?? this.stopOnAuthExpired,
+      themeMode: themeMode ?? this.themeMode,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'minDelayMs': minDelayMs,
+        'maxDelayMs': maxDelayMs,
+        'defaultMaxRetries': defaultMaxRetries,
+        'stopOnAuthExpired': stopOnAuthExpired,
+        'themeMode': themeMode,
+      };
+
+  factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
+        minDelayMs: json['minDelayMs'] is num
+            ? (json['minDelayMs'] as num).toInt()
+            : 900,
+        maxDelayMs: json['maxDelayMs'] is num
+            ? (json['maxDelayMs'] as num).toInt()
+            : 1600,
+        defaultMaxRetries: json['defaultMaxRetries'] is num
+            ? (json['defaultMaxRetries'] as num).toInt()
+            : 2,
+        stopOnAuthExpired: json['stopOnAuthExpired'] != false,
+        themeMode: (json['themeMode'] ?? 'dark').toString(),
+      );
+}
+
+class PersistedData {
+  const PersistedData({
+    required this.version,
+    required this.account,
+    required this.settings,
+    required this.activities,
+    required this.history,
+  });
+
+  final int version;
+  final AccountProfile account;
+  final AppSettings settings;
+  final List<ActivityConfig> activities;
+  final List<RunSummary> history;
+
+  Map<String, dynamic> toJson() => {
+        'version': version,
+        'account': account.toJson(),
+        'settings': settings.toJson(),
+        'activities': activities.map((a) => a.toJson()).toList(),
+        'history': history.map((h) => h.toJson()).toList(),
+      };
+}

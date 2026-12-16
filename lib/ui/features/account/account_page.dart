@@ -1,0 +1,1093 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+
+import '../../../domain/models/account_models.dart';
+import '../../app_controller.dart';
+import '../../core/theme/app_theme.dart';
+import '../auth/qq_login_webview_page.dart';
+
+class AccountPage extends StatefulWidget {
+  const AccountPage({super.key, required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<AccountPage> createState() => _AccountPageState();
+}
+
+class _AccountPageState extends State<AccountPage> {
+  String _selectedRegionId = '';
+  String _selectedAreaId = '';
+  String _selectedRoleId = '';
+  bool _refreshingAuth = false;
+
+  late final TextEditingController _helperUidCtrl;
+  late final TextEditingController _helperTokenCtrl;
+  late final TextEditingController _helperUniqueCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final acc = widget.controller.auth?.account;
+    _helperUidCtrl = TextEditingController(text: acc?.helperAuth?.userId ?? '');
+    _helperTokenCtrl = TextEditingController(text: acc?.helperAuth?.token ?? '');
+    _helperUniqueCtrl =
+        TextEditingController(text: acc?.helperAuth?.uniqueRoleId ?? '');
+    _syncSelectionsFromController();
+  }
+
+  @override
+  void dispose() {
+    _helperUidCtrl.dispose();
+    _helperTokenCtrl.dispose();
+    _helperUniqueCtrl.dispose();
+    super.dispose();
+  }
+
+  void _syncSelectionsFromController() {
+    final ctrl = widget.controller;
+    final acc = ctrl.auth?.account;
+    final regions = ctrl.regions;
+
+    if (acc?.helperAuth != null && _helperUidCtrl.text.isEmpty) {
+      _helperUidCtrl.text = acc!.helperAuth!.userId;
+      _helperTokenCtrl.text = acc.helperAuth!.token;
+      _helperUniqueCtrl.text = acc.helperAuth!.uniqueRoleId;
+    }
+
+    if (regions.isEmpty) return;
+
+    if (_selectedRegionId.isEmpty) {
+      final savedArea = acc?.areaId ?? '';
+      if (savedArea.isNotEmpty) {
+        for (final g in regions) {
+          if (g.servers.any((s) => s.id == savedArea)) {
+            _selectedRegionId = g.id;
+            _selectedAreaId = savedArea;
+            _selectedRoleId = acc?.roleId ?? '';
+            return;
+          }
+        }
+      }
+      _selectedRegionId = regions.first.id;
+      if (regions.first.servers.isNotEmpty) {
+        _selectedAreaId = regions.first.servers.first.id;
+      }
+    }
+  }
+
+  Future<void> _openDualLogin() async {
+    final msg = await QqLoginWebViewPage.open(
+      context,
+      controller: widget.controller,
+      mode: LoginFlowMode.dualQr,
+    );
+    if (!mounted || msg == null) return;
+    final helper = widget.controller.auth?.account.helperAuth;
+    if (helper != null) {
+      _helperUidCtrl.text = helper.userId;
+      _helperTokenCtrl.text = helper.token;
+      _helperUniqueCtrl.text = helper.uniqueRoleId;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    if (_selectedAreaId.isNotEmpty && widget.controller.auth?.loggedIn == true) {
+      await widget.controller.loadRoles(_selectedAreaId);
+    }
+  }
+
+  Future<void> _openWebPortalLogin({String? url, String? title}) async {
+    final msg = await QqLoginWebViewPage.open(
+      context,
+      controller: widget.controller,
+      mode: LoginFlowMode.webPortal,
+      customUrl: url,
+      title: title,
+    );
+    if (!mounted || msg == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Future<void> _handleScanAll() async {
+    final res = await widget.controller.scanAllServers();
+    if (!mounted || res == null) return;
+    if (res.found.isNotEmpty) {
+      final first = res.found.first;
+      setState(() {
+        _selectedRegionId = first.regionId;
+        _selectedAreaId = first.areaId;
+        _selectedRoleId =
+            first.roles.isNotEmpty ? first.roles.first.roleId : '';
+      });
+      widget.controller.roles = first.roles;
+      widget.controller.roleMessage =
+          '已定位到 ${first.areaName}，共 ${first.roles.length} 个角色';
+    }
+  }
+
+  Future<void> _saveRole(DnfServerItem? server, DnfRoleInfo? role) async {
+    if (server == null) return;
+    final acc = widget.controller.auth?.account ?? const AccountProfile();
+    await widget.controller.updateAccount(
+      acc.copyWith(
+        areaId: server.id,
+        areaName: server.name,
+        roleId: role?.roleId ?? '',
+        roleName: role?.roleName ?? '',
+      ),
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '已保存默认领奖角色：${server.name}${role != null ? ' · ${role.roleName}' : ''}',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _saveHelperAuth() async {
+    final acc = widget.controller.auth?.account ?? const AccountProfile();
+    final existing = acc.helperAuth;
+    await widget.controller.updateAccount(
+      acc.copyWith(
+        helperAuth: DnfHelperCredentials(
+          userId: _helperUidCtrl.text.trim(),
+          token: _helperTokenCtrl.text.trim(),
+          uniqueRoleId: _helperUniqueCtrl.text.trim(),
+          cGameId: '10014',
+          uin: existing?.uin ?? acc.uin,
+          openid: existing?.openid,
+          accessToken: existing?.accessToken,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已保存 DNF 助手凭据')),
+    );
+  }
+
+  void _tryParseHelperUrl(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null || !uri.hasScheme) return;
+    final uid = uri.queryParameters['userId'];
+    final tok = uri.queryParameters['token'];
+    final urid =
+        uri.queryParameters['uniqueRoleId'] ?? uri.queryParameters['roleId'];
+    if (uid != null && uid.isNotEmpty) _helperUidCtrl.text = uid;
+    if (tok != null && tok.isNotEmpty) _helperTokenCtrl.text = tok;
+    if (urid != null && urid.isNotEmpty) _helperUniqueCtrl.text = urid;
+  }
+
+  Future<void> _showImportExportDialog() async {
+    final jsonCtrl = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('导入 / 导出活动配置'),
+        content: SizedBox(
+          width: 480,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await Clipboard.setData(
+                    ClipboardData(
+                      text: widget.controller.exportActivitiesJson(),
+                    ),
+                  );
+                  if (!ctx.mounted) return;
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(content: Text('已复制全部活动配置 JSON 到剪贴板')),
+                  );
+                },
+                icon: const Icon(Icons.copy_rounded, size: 16),
+                label: const Text('复制当前活动配置 JSON'),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: jsonCtrl,
+                maxLines: 6,
+                decoration: const InputDecoration(
+                  labelText: '粘贴活动 JSON 以导入',
+                  hintText: '[{"id": "...", "name": "...", "steps": [...]}]',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('关闭'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final res =
+                  await widget.controller.importActivitiesJson(jsonCtrl.text);
+              if (!ctx.mounted) return;
+              Navigator.of(ctx).pop();
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(res.message)),
+              );
+            },
+            child: const Text('导入'),
+          ),
+        ],
+      ),
+    );
+    jsonCtrl.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final ctrl = widget.controller;
+
+    return ListenableBuilder(
+      listenable: ctrl,
+      builder: (context, _) {
+        _syncSelectionsFromController();
+        final auth = ctrl.auth;
+        final loggedIn = auth?.loggedIn == true;
+        final hasHelper = auth?.hasHelperAuth == true;
+        final regions = ctrl.regions;
+
+        DnfRegionGroup? currentRegion;
+        for (final g in regions) {
+          if (g.id == _selectedRegionId) {
+            currentRegion = g;
+            break;
+          }
+        }
+        DnfServerItem? currentServer;
+        if (currentRegion != null) {
+          for (final s in currentRegion.servers) {
+            if (s.id == _selectedAreaId) {
+              currentServer = s;
+              break;
+            }
+          }
+        }
+        DnfRoleInfo? currentRole;
+        for (final r in ctrl.roles) {
+          if (r.roleId == _selectedRoleId) {
+            currentRole = r;
+            break;
+          }
+        }
+        currentRole ??= ctrl.roles.isNotEmpty ? ctrl.roles.first : null;
+        if (currentRole != null && _selectedRoleId != currentRole.roleId) {
+          _selectedRoleId = currentRole.roleId;
+        }
+
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth >= 720;
+            final pad = wide ? 22.0 : 14.0;
+
+            return SingleChildScrollView(
+              padding: EdgeInsets.all(pad),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 900),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // 1. Account Hero Card
+                      Container(
+                        padding: EdgeInsets.all(wide ? 20 : 16),
+                        decoration: BoxDecoration(
+                          color: c.surface,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: c.border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                _AvatarBox(
+                                  avatarUrl: auth?.account.avatarUrl,
+                                  loggedIn: loggedIn,
+                                ),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        loggedIn
+                                            ? (auth?.account.nickname ??
+                                                'QQ ${auth?.account.uin ?? ''}')
+                                            : '未登录 QQ 账号',
+                                        style: TextStyle(
+                                          fontSize: 17,
+                                          fontWeight: FontWeight.w700,
+                                          color: c.textPrimary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 6,
+                                        children: [
+                                          StatusPill(
+                                            label: loggedIn
+                                                ? '官网活动 · 已连接'
+                                                : '官网活动 · 未登录',
+                                            color:
+                                                loggedIn ? c.success : c.danger,
+                                            backgroundColor: loggedIn
+                                                ? c.successSoft
+                                                : c.dangerSoft,
+                                            icon: loggedIn
+                                                ? Icons.check_circle_rounded
+                                                : Icons.cancel_rounded,
+                                          ),
+                                          StatusPill(
+                                            label: hasHelper
+                                                ? 'DNF助手 · 已连接'
+                                                : 'DNF助手 · 未连接',
+                                            color:
+                                                hasHelper ? c.success : c.warn,
+                                            backgroundColor: hasHelper
+                                                ? c.successSoft
+                                                : c.warnSoft,
+                                            icon: hasHelper
+                                                ? Icons.verified_rounded
+                                                : Icons.info_outline_rounded,
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              auth?.message ?? '点击下方「QQ 一码双登」，扫一次码同时登录官网与助手',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: c.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                FilledButton.icon(
+                                  onPressed: _openDualLogin,
+                                  icon: const Icon(Icons.qr_code_rounded,
+                                      size: 17),
+                                  label: Text(
+                                    loggedIn
+                                        ? '重新一码双登'
+                                        : 'QQ 一码双登（官网+助手）',
+                                  ),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () => _openWebPortalLogin(),
+                                  icon: const Icon(Icons.language_rounded,
+                                      size: 16),
+                                  label: const Text('单独官网登录'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: _refreshingAuth
+                                      ? null
+                                      : () async {
+                                          setState(
+                                            () => _refreshingAuth = true,
+                                          );
+                                          await ctrl.refreshAuth();
+                                          if (mounted) {
+                                            setState(
+                                              () => _refreshingAuth = false,
+                                            );
+                                          }
+                                        },
+                                  icon: _refreshingAuth
+                                      ? SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: c.gold,
+                                          ),
+                                        )
+                                      : const Icon(Icons.refresh_rounded,
+                                          size: 16),
+                                  label: const Text('检测状态'),
+                                ),
+                                if (loggedIn)
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: c.danger,
+                                      side: BorderSide(
+                                        color: c.danger.withValues(alpha: 0.35),
+                                      ),
+                                    ),
+                                    onPressed: ctrl.logout,
+                                    icon: const Icon(Icons.logout_rounded,
+                                        size: 16),
+                                    label: const Text('退出'),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 9,
+                              ),
+                              decoration: BoxDecoration(
+                                color: c.surfaceElevated,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.shield_outlined,
+                                    size: 16,
+                                    color: c.success,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      '凭据与 Cookie（${auth?.cookieCount ?? 0} 条）仅保存在本机，纯直连腾讯官方接口。',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: c.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // 2. Server & Role Selector Card
+                      Container(
+                        padding: EdgeInsets.all(wide ? 20 : 16),
+                        decoration: BoxDecoration(
+                          color: c.surface,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: c.border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 10,
+                              runSpacing: 8,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.person_pin_circle_outlined,
+                                      size: 19,
+                                      color: c.gold,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '默认大区与领奖角色',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        color: c.textPrimary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  children: [
+                                    FilledButton.tonalIcon(
+                                      onPressed:
+                                          (!loggedIn || ctrl.scanningServers)
+                                              ? null
+                                              : _handleScanAll,
+                                      icon: ctrl.scanningServers
+                                          ? SizedBox(
+                                              width: 14,
+                                              height: 14,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: c.gold,
+                                              ),
+                                            )
+                                          : const Icon(
+                                              Icons.manage_search_rounded,
+                                              size: 16,
+                                            ),
+                                      label: Text(
+                                        ctrl.scanningServers
+                                            ? '扫描 ${ctrl.scanDone}/${ctrl.scanTotal}'
+                                            : '全服自动找角色',
+                                      ),
+                                    ),
+                                    OutlinedButton.icon(
+                                      onPressed: ctrl.loadingServers
+                                          ? null
+                                          : () => ctrl.loadServers(force: true),
+                                      icon: const Icon(Icons.refresh_rounded,
+                                          size: 15),
+                                      label: const Text('刷新区服'),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                            if (ctrl.scanMessage != null) ...[
+                              const SizedBox(height: 12),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: c.surfaceElevated,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      ctrl.scanMessage!,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: c.textSecondary,
+                                      ),
+                                    ),
+                                    if (ctrl.discoveredAreas.isNotEmpty) ...[
+                                      const SizedBox(height: 8),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 6,
+                                        children:
+                                            ctrl.discoveredAreas.map((item) {
+                                          final active =
+                                              item.areaId == _selectedAreaId;
+                                          return ChoiceChip(
+                                            selected: active,
+                                            showCheckmark: false,
+                                            label: Text(
+                                              '${item.areaName} (${item.roles.length})',
+                                            ),
+                                            onSelected: (_) {
+                                              setState(() {
+                                                _selectedRegionId =
+                                                    item.regionId;
+                                                _selectedAreaId = item.areaId;
+                                                _selectedRoleId =
+                                                    item.roles.isNotEmpty
+                                                        ? item
+                                                            .roles.first.roleId
+                                                        : '';
+                                              });
+                                              ctrl.roles = item.roles;
+                                              ctrl.roleMessage =
+                                                  '已选中 ${item.areaName}';
+                                            },
+                                          );
+                                        }).toList(),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 14),
+                            _buildRoleDropdownGrid(
+                              wide: wide,
+                              regions: regions,
+                              currentRegion: currentRegion,
+                              roles: ctrl.roles,
+                              loggedIn: loggedIn,
+                              loadingRoles: ctrl.loadingRoles,
+                            ),
+                            const SizedBox(height: 12),
+                            Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: [
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    if (ctrl.roleMessage != null)
+                                      Text(
+                                        ctrl.roleMessage!,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: c.textSecondary,
+                                        ),
+                                      ),
+                                    if (auth?.account.areaName.isNotEmpty ==
+                                        true) ...[
+                                      const SizedBox(height: 4),
+                                      StatusPill(
+                                        label:
+                                            '已保存：${auth!.account.areaName}${auth.account.roleName.isNotEmpty ? ' · ${auth.account.roleName}' : ''}',
+                                        color: c.success,
+                                        backgroundColor: c.successSoft,
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    OutlinedButton(
+                                      onPressed:
+                                          (!loggedIn || _selectedAreaId.isEmpty)
+                                              ? null
+                                              : () => ctrl
+                                                  .loadRoles(_selectedAreaId),
+                                      child: const Text('查询角色'),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    FilledButton.icon(
+                                      onPressed: currentServer == null
+                                          ? null
+                                          : () => _saveRole(
+                                                currentServer,
+                                                currentRole,
+                                              ),
+                                      icon: const Icon(Icons.save_rounded,
+                                          size: 16),
+                                      label: const Text('保存角色'),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // 3. Appearance & Settings Card
+                      Container(
+                        padding: EdgeInsets.all(wide ? 20 : 16),
+                        decoration: BoxDecoration(
+                          color: c.surface,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: c.border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(Icons.tune_rounded,
+                                    size: 19, color: c.gold),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '外观与执行设置',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: c.textPrimary,
+                                  ),
+                                ),
+                                const Spacer(),
+                                OutlinedButton.icon(
+                                  onPressed: _showImportExportDialog,
+                                  icon: const Icon(
+                                    Icons.import_export_rounded,
+                                    size: 16,
+                                  ),
+                                  label: const Text('导入/导出 JSON'),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 14),
+                            Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 12,
+                              runSpacing: 10,
+                              children: [
+                                Text(
+                                  '界面主题',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: c.textSecondary,
+                                  ),
+                                ),
+                                SegmentedButton<String>(
+                                  segments: const [
+                                    ButtonSegment(
+                                      value: 'dark',
+                                      label: Text('暗黑'),
+                                      icon: Icon(Icons.dark_mode_outlined,
+                                          size: 16),
+                                    ),
+                                    ButtonSegment(
+                                      value: 'light',
+                                      label: Text('浅色'),
+                                      icon: Icon(Icons.light_mode_outlined,
+                                          size: 16),
+                                    ),
+                                    ButtonSegment(
+                                      value: 'system',
+                                      label: Text('跟随系统'),
+                                      icon: Icon(Icons.contrast_rounded,
+                                          size: 16),
+                                    ),
+                                  ],
+                                  selected: {ctrl.settings.themeMode},
+                                  onSelectionChanged: (s) {
+                                    if (s.isNotEmpty) {
+                                      ctrl.updateSettings(
+                                        ctrl.settings
+                                            .copyWith(themeMode: s.first),
+                                      );
+                                    }
+                                  },
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              activeThumbColor: c.gold,
+                              title: Text(
+                                '登录态失效时跳过当前活动剩余步骤',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  color: c.textPrimary,
+                                ),
+                              ),
+                              subtitle: Text(
+                                '遇到未登录错误时立即跳过该活动，继续执行其他独立通道活动',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: c.textMuted,
+                                ),
+                              ),
+                              value: ctrl.settings.stopOnAuthExpired,
+                              onChanged: (v) => ctrl.updateSettings(
+                                ctrl.settings.copyWith(stopOnAuthExpired: v),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // 4. Collapsible Advanced Diagnostics (keeps UI super clean!)
+                      Container(
+                        decoration: BoxDecoration(
+                          color: c.surface,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: c.border),
+                        ),
+                        child: ExpansionTile(
+                          shape: const Border(),
+                          collapsedShape: const Border(),
+                          tilePadding:
+                              const EdgeInsets.symmetric(horizontal: 18),
+                          childrenPadding:
+                              const EdgeInsets.fromLTRB(18, 0, 18, 18),
+                          leading: Icon(
+                            Icons.key_rounded,
+                            size: 19,
+                            color: c.textSecondary,
+                          ),
+                          title: Text(
+                            '高级凭据与子域 Cookie 诊断',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '手动配置 DNF 助手 token、同步道聚城/心悦子域与查看实时 g_tk',
+                            style: TextStyle(fontSize: 12, color: c.textMuted),
+                          ),
+                          children: [
+                            const Divider(height: 16),
+                            TextField(
+                              controller: _helperUidCtrl,
+                              onChanged: _tryParseHelperUrl,
+                              decoration: const InputDecoration(
+                                labelText: 'DNF 助手 userId（可直接粘贴含参数的完整 URL）',
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _helperTokenCtrl,
+                              obscureText: true,
+                              decoration: const InputDecoration(
+                                labelText: 'DNF 助手 token',
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _helperUniqueCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'uniqueRoleId（留空则自动解析）',
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: OutlinedButton.icon(
+                                onPressed: _saveHelperAuth,
+                                icon: const Icon(Icons.save_outlined, size: 16),
+                                label: const Text('保存助手凭据'),
+                              ),
+                            ),
+                            const Divider(height: 24),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: () => _openWebPortalLogin(
+                                    url: 'https://daoju.qq.com/dnf/',
+                                    title: '同步道聚城域登录态',
+                                  ),
+                                  icon: const Icon(Icons.language_rounded,
+                                      size: 15),
+                                  label: const Text('同步道聚城域'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () => _openWebPortalLogin(
+                                    url: 'https://xinyue.qq.com/',
+                                    title: '同步心悦域登录态',
+                                  ),
+                                  icon: const Icon(Icons.language_rounded,
+                                      size: 15),
+                                  label: const Text('同步心悦域'),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            ...(auth?.domains ?? const []).map(
+                              (d) => Container(
+                                margin: const EdgeInsets.only(bottom: 6),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 9,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: c.surfaceElevated,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        d.domain,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontFamily: 'monospace',
+                                          color: c.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      d.hasPSkey || d.hasSkey ? '已授权' : '未同步',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: (d.hasPSkey || d.hasSkey)
+                                            ? c.success
+                                            : c.textMuted,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Text(
+                                      d.gtk != null ? 'g_tk:${d.gtk}' : 'g_tk:-',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontFamily: 'monospace',
+                                        color: c.gold,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildRoleDropdownGrid({
+    required bool wide,
+    required List<DnfRegionGroup> regions,
+    required DnfRegionGroup? currentRegion,
+    required List<DnfRoleInfo> roles,
+    required bool loggedIn,
+    required bool loadingRoles,
+  }) {
+    final regionDropdown = DropdownButtonFormField<String>(
+      initialValue: regions.any((g) => g.id == _selectedRegionId)
+          ? _selectedRegionId
+          : null,
+      isExpanded: true,
+      decoration: const InputDecoration(labelText: '1. 大区组'),
+      items: regions
+          .map(
+            (g) => DropdownMenuItem(
+              value: g.id,
+              child: Text(
+                '${g.name} (${g.servers.length})',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          )
+          .toList(),
+      onChanged: regions.isEmpty
+          ? null
+          : (v) {
+              if (v == null) return;
+              final group = regions.firstWhere((g) => g.id == v);
+              final nextArea =
+                  group.servers.isNotEmpty ? group.servers.first.id : '';
+              setState(() {
+                _selectedRegionId = v;
+                _selectedAreaId = nextArea;
+                _selectedRoleId = '';
+              });
+              if (nextArea.isNotEmpty && loggedIn) {
+                widget.controller.loadRoles(nextArea);
+              }
+            },
+    );
+
+    final servers = currentRegion?.servers ?? const <DnfServerItem>[];
+    final serverDropdown = DropdownButtonFormField<String>(
+      initialValue:
+          servers.any((s) => s.id == _selectedAreaId) ? _selectedAreaId : null,
+      isExpanded: true,
+      decoration: const InputDecoration(labelText: '2. 服务器'),
+      items: servers
+          .map(
+            (s) => DropdownMenuItem(
+              value: s.id,
+              child: Text(
+                '${s.name} (${s.id})',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          )
+          .toList(),
+      onChanged: servers.isEmpty
+          ? null
+          : (v) {
+              if (v == null) return;
+              setState(() {
+                _selectedAreaId = v;
+                _selectedRoleId = '';
+              });
+              if (loggedIn) {
+                widget.controller.loadRoles(v);
+              }
+            },
+    );
+
+    final roleDropdown = DropdownButtonFormField<String>(
+      initialValue:
+          roles.any((r) => r.roleId == _selectedRoleId) ? _selectedRoleId : null,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: loadingRoles ? '3. 角色（查询中...）' : '3. 领奖角色',
+      ),
+      items: roles
+          .map(
+            (r) => DropdownMenuItem(
+              value: r.roleId,
+              child: Text(
+                '${r.roleName}${r.roleLevel.isNotEmpty ? ' (Lv.${r.roleLevel})' : ''}',
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          )
+          .toList(),
+      onChanged: (!loggedIn || roles.isEmpty)
+          ? null
+          : (v) {
+              if (v != null) setState(() => _selectedRoleId = v);
+            },
+    );
+
+    if (wide) {
+      return Row(
+        children: [
+          Expanded(child: regionDropdown),
+          const SizedBox(width: 10),
+          Expanded(child: serverDropdown),
+          const SizedBox(width: 10),
+          Expanded(child: roleDropdown),
+        ],
+      );
+    }
+
+    return Column(
+      children: [
+        regionDropdown,
+        const SizedBox(height: 10),
+        serverDropdown,
+        const SizedBox(height: 10),
+        roleDropdown,
+      ],
+    );
+  }
+}
+
+class _AvatarBox extends StatelessWidget {
+  const _AvatarBox({required this.avatarUrl, required this.loggedIn});
+
+  final String? avatarUrl;
+  final bool loggedIn;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      width: 54,
+      height: 54,
+      decoration: BoxDecoration(
+        color: c.surfaceElevated,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: loggedIn ? c.gold.withValues(alpha: 0.5) : c.border,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: (avatarUrl != null && avatarUrl!.isNotEmpty)
+          ? Image.network(
+              avatarUrl!,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) =>
+                  Icon(Icons.person_rounded, color: c.textMuted, size: 28),
+            )
+          : Icon(Icons.qr_code_2_rounded, color: c.textMuted, size: 28),
+    );
+  }
+}

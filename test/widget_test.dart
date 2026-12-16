@@ -1,0 +1,218 @@
+import 'package:dnf_helper/data/services/ams_engine.dart';
+import 'package:dnf_helper/data/services/auth_service.dart';
+import 'package:dnf_helper/data/services/chronicle_engine.dart';
+import 'package:dnf_helper/data/services/cookie_jar_store.dart';
+import 'package:dnf_helper/data/services/gtk_utils.dart';
+import 'package:dnf_helper/data/services/request_analyzer.dart';
+import 'package:dnf_helper/data/services/response_parser.dart';
+import 'package:dnf_helper/data/services/server_role_service.dart';
+import 'package:dnf_helper/domain/models/account_models.dart';
+import 'package:dnf_helper/domain/models/activity_models.dart';
+import 'package:dnf_helper/domain/models/run_models.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  group('gtk_utils', () {
+    test('computeGtk matches standard Tencent Times33 hash', () {
+      expect(computeGtk('@abc123456'), isPositive);
+      // Known reference value for skey "test"
+      expect(computeGtk('test'), 2090756197);
+    });
+
+    test('normalizeUin strips leading o and zeroes', () {
+      expect(normalizeUin('o0012345678'), '12345678');
+      expect(normalizeUin('O123456'), '123456');
+      expect(normalizeUin('invalid'), isNull);
+    });
+
+    test('pickGtkSecret prioritizes p_skey > skey > rv2', () {
+      expect(pickGtkSecret({'skey': 's1', 'p_skey': 'p1'}), 'p1');
+      expect(pickGtkSecret({'skey': 's1', 'rv2': 'r1'}), 's1');
+      expect(pickGtkSecret({'rv2': 'r1'}), 'r1');
+      expect(pickGtkSecret({}), isNull);
+    });
+
+    test('interpolateTemplate replaces placeholders safely', () {
+      expect(
+        interpolateTemplate('area={{area}}&role={{ roleId }}', {
+          'area': '101',
+          'roleId': '9988',
+        }),
+        'area=101&role=9988',
+      );
+    });
+  });
+
+  group('response_parser', () {
+    test('parses JSONP success with package reward', () {
+      const raw =
+          'cb({"flowRet":{"iRet":"0","sMsg":"ok"},"modRet":{"iRet":"0","sMsg":"领取成功","sPackageName":"黑钻7天"}});';
+      final res = parseTencentApiResponse(raw, 200);
+      expect(res.outcome, StepOutcome.success);
+      expect(res.rewards, contains('黑钻7天'));
+    });
+
+    test('parses Ceiba nested JSON string payload', () {
+      const raw = '{"ret":0,"data":"{\\"ret\\":0,\\"msg\\":\\"今日已领取过该礼包\\"}"}';
+      final res = parseTencentApiResponse(raw, 200);
+      expect(res.outcome, StepOutcome.alreadyClaimed);
+    });
+
+    test('detects no g_tk as authExpired', () {
+      const raw = '{"ret":-3,"msg":"no g_tk"}';
+      final res = parseTencentApiResponse(raw, 200);
+      expect(res.outcome, StepOutcome.authExpired);
+    });
+
+    test('does not misclassify in-game login requirement as authExpired', () {
+      const raw = '{"ret":-1,"sMsg":"您今日尚未登录游戏，无法领取"}';
+      final res = parseTencentApiResponse(raw, 200);
+      expect(res.outcome, StepOutcome.notQualified);
+    });
+  });
+
+  group('chronicle_engine', () {
+    test('signChronicleRequest produces deterministic Base64 HMAC-SHA1', () {
+      final sig1 = signChronicleRequest('POST', '/yoyo/dnf/getusertasklist', {
+        'b': '2',
+        'a': '1',
+      });
+      final sig2 = signChronicleRequest('post', '/yoyo/dnf/getusertasklist', {
+        'a': '1',
+        'b': '2',
+      });
+      expect(sig1, equals(sig2));
+      expect(sig1.isNotEmpty, isTrue);
+    });
+
+    test('extractUniqueRoleIdFromPayload matches targetRoleId or main role', () {
+      final payload = {
+        'data': [
+          {'roleId': '11111111', 'uniqueRoleId': '1000000001', 'isMainRole': 1},
+          {'roleId': '22222222', 'uniqueRoleId': '1000000002', 'isMainRole': 0},
+        ],
+      };
+      expect(
+        extractUniqueRoleIdFromPayload(payload, targetRoleId: '22222222'),
+        '1000000002',
+      );
+      expect(extractUniqueRoleIdFromPayload(payload), '1000000001');
+    });
+  });
+
+  group('server_role_service', () {
+    test('parseDnfServerSelectJs parses unquoted JS server tree', () {
+      const sample = '''
+      DNFServerSelect.STD_DATA = [
+        {t:"广东",v:"1",opt_data_array:[
+          {t:"广东1区",v:"1",status:"1",display:"1"},
+          {t:"隐藏服",v:"99",status:"1",display:"0"}
+        ]}
+      ];
+      ''';
+      final groups = parseDnfServerSelectJs(sample);
+      expect(groups.length, 1);
+      expect(groups.first.name, '广东');
+      expect(groups.first.servers.length, 1);
+      expect(groups.first.servers.first.name, '广东1区');
+    });
+
+    test('parseDnfRoleResult parses Tencent ACI JS object literal', () {
+      const sample =
+          "var cb={retCode:0,msg:'ok',data:'result=0&msg=1|12345678 %E5%89%91%E9%AD%82 0 110|',checkparam:'cp1',md5str:'md1'};";
+      final res = parseDnfRoleResult(sample, '1');
+      expect(res.ok, isTrue);
+      expect(res.roles.length, 1);
+      expect(res.roles.first.roleId, '12345678');
+      expect(res.roles.first.roleName, '剑魂');
+      expect(res.roles.first.roleLevel, '110');
+      expect(res.checkparam, 'cp1');
+      expect(res.md5str, 'md1');
+    });
+  });
+
+  group('auth_service & request_analyzer & ams_engine', () {
+    test('computeOpenSdkSign and parseAuthRedirectFragment work correctly', () {
+      final url = buildDnfHelperOAuthUrl(1700000000000);
+      expect(url, contains('client_id=$kDnfHelperAppId'));
+      expect(url, contains('time=1700000000'));
+      expect(url, contains('sign=${computeOpenSdkSign('1700000000')}'));
+
+      final frag = parseAuthRedirectFragment(
+        'auth://tauth.qq.com/#access_token=TOK123&expires_in=7776000&pay_token=PAY1&openid=OID1',
+      );
+      expect(frag, isNotNull);
+      expect(frag!.accessToken, 'TOK123');
+      expect(frag.openid, 'OID1');
+    });
+
+    test('analyzeNetworkRequest detects IDE and Ceiba requests', () {
+      final ide = analyzeNetworkRequest(
+        url: 'https://x6m5.ams.game.qq.com/ide/',
+        method: 'POST',
+        headers: {'Referer': 'https://dnf.qq.com/cp/test/'},
+        postData: 'iChartId=643238&iSubChartId=643238&sIdeToken=7MS7bL',
+      );
+      expect(ide, isNotNull);
+      expect(ide!.kind, StepKind.ide);
+      expect(ide.stepDraft.ide?.iChartId, '643238');
+
+      final ceiba = analyzeNetworkRequest(
+        url: 'https://agw.xinyue.qq.com/amp2.WPESrv/WPEIndex?actId=15488&flowId=130233',
+        method: 'POST',
+        headers: {'Referer': 'https://act.xinyue.qq.com/'},
+        postData: '{"biz_id":"tgclub","act_id":"15488","flow_id":"130233"}',
+      );
+      expect(ceiba, isNotNull);
+      expect(ceiba!.kind, StepKind.ceiba);
+      expect(ceiba.stepDraft.ceiba?.flowId, '130233');
+    });
+
+    test('buildStepRequest injects g_tk and QQ Connect params for IDE', () {
+      final jar = CookieJarStore();
+      jar.setCookie(
+        const StoredCookie(
+          name: 'p_skey',
+          value: 'test',
+          domain: '.qq.com',
+        ),
+      );
+      jar.setCookie(
+        const StoredCookie(
+          name: 'openid',
+          value: 'OID123',
+          domain: '.dnf.qq.com',
+        ),
+      );
+      jar.setCookie(
+        const StoredCookie(
+          name: 'access_token',
+          value: 'TOK123',
+          domain: '.dnf.qq.com',
+        ),
+      );
+      final req = buildStepRequest(
+        account: const AccountProfile(areaId: '1', roleId: '100'),
+        activity: ActivityConfig(
+          id: 'a1',
+          name: 'Act',
+          url: 'https://dnf.qq.com/cp/test/',
+          createdAt: '2026-01-01',
+          updatedAt: '2026-01-01',
+          steps: const [],
+        ),
+        step: const ActivityStep(
+          id: 's1',
+          name: 'Claim',
+          kind: StepKind.ide,
+          ide: IdeStepConfig(iChartId: '123', sIdeToken: 'abc'),
+        ),
+        cookieResolver: CookieJarResolver(jar),
+      );
+      expect(req.method, 'POST');
+      expect(req.body, contains('iChartId=123'));
+      expect(req.body, contains('needGopenid=1'));
+      expect(req.body, contains('g_tk=2090756197'));
+    });
+  });
+}

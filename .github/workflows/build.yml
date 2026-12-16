@@ -1,0 +1,128 @@
+name: Build Windows & Android Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Static analysis & Unit tests
+        run: |
+          flutter analyze
+          flutter test
+
+  build-android:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build Android Release APK
+        run: |
+          flutter pub get
+          flutter build apk --release
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk dist/DNF-Helper-android-release.apk
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DNF-Helper-Android-APK
+          path: dist/DNF-Helper-android-release.apk
+          if-no-files-found: error
+
+  build-windows:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build Windows Release Bundle
+        shell: pwsh
+        run: |
+          flutter pub get
+          flutter build windows --release
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist\DNF-Helper-windows-x64.zip" -Force
+
+      - name: Upload Windows ZIP Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DNF-Helper-Windows-x64
+          path: dist/DNF-Helper-windows-x64.zip
+          if-no-files-found: error
+
+  publish-release:
+    needs: [build-android, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Update Rolling "latest" Release (on main push / manual run)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest Build (Windows & Android)
+          body: |
+            由 GitHub Actions 自动构建的最新 **Windows x64 绿色版 + Android APK** 双端安装包：
+            - Windows：解压 `DNF-Helper-windows-x64.zip` 后双击 `dnf_helper.exe` 运行
+            - Android：直接安装 `DNF-Helper-android-release.apk`
+            - 触发提交：`${{ github.sha }}`
+            - 触发分支：`${{ github.ref_name }}`
+          files: release-assets/*
+          overwrite_files: true
+          make_latest: true
+
+      - name: Publish Versioned GitHub Release (on v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
+          make_latest: true

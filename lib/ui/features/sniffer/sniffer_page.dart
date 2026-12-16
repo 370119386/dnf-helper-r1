@@ -1,0 +1,605 @@
+import 'dart:collection';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+
+import '../../../data/services/auth_service.dart';
+import '../../../data/services/builtin_activities.dart';
+import '../../app_controller.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/webview_cookie_sync.dart';
+
+class SnifferPage extends StatefulWidget {
+  const SnifferPage({super.key, required this.controller});
+
+  final AppController controller;
+
+  @override
+  State<SnifferPage> createState() => _SnifferPageState();
+}
+
+class _SnifferPageState extends State<SnifferPage> {
+  final TextEditingController _urlCtrl = TextEditingController();
+  InAppWebViewController? _webCtrl;
+  String? _activeUrl;
+  String _activePortalName = '';
+  double _progress = 0;
+
+  @override
+  void dispose() {
+    _urlCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openUrl(String rawUrl, {String portalName = ''}) async {
+    var trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return;
+    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+      trimmed = 'https://$trimmed';
+    }
+    await pushJarCookiesToWebView(
+      widget.controller.cookieJar,
+      targetUrl: trimmed,
+    );
+    setState(() {
+      _activeUrl = trimmed;
+      _activePortalName = portalName;
+      _urlCtrl.text = trimmed;
+    });
+    if (_webCtrl != null) {
+      await _webCtrl!.loadUrl(urlRequest: URLRequest(url: WebUri(trimmed)));
+    }
+  }
+
+  Future<void> _closeBrowser() async {
+    if (_activeUrl != null) {
+      await pullWebViewCookiesToJar(
+        widget.controller.cookieJar,
+        extraUrls: [_activeUrl!],
+      );
+      await widget.controller.refreshAuth();
+    }
+    setState(() {
+      _activeUrl = null;
+      _webCtrl = null;
+      _progress = 0;
+    });
+  }
+
+  Future<void> _openCapturedDrawer() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => DraggableScrollableSheet(
+        initialChildSize: 0.78,
+        minChildSize: 0.45,
+        maxChildSize: 0.94,
+        expand: false,
+        builder: (_, scrollCtrl) => _CapturedRequestsSheet(
+          controller: widget.controller,
+          defaultName: _activePortalName.isNotEmpty ? _activePortalName : '新采集活动',
+          defaultUrl: _activeUrl ?? '',
+          scrollController: scrollCtrl,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        final capturedCount = widget.controller.capturedRequests.length;
+
+        if (_activeUrl != null) {
+          return Column(
+            children: [
+              // Browser toolbar
+              Container(
+                padding: const EdgeInsets.fromLTRB(10, 8, 12, 8),
+                decoration: BoxDecoration(
+                  color: c.surface,
+                  border: Border(bottom: BorderSide(color: c.border)),
+                ),
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: '返回活动入口',
+                      icon: const Icon(Icons.arrow_back_rounded, size: 20),
+                      onPressed: _closeBrowser,
+                    ),
+                    Expanded(
+                      child: SizedBox(
+                        height: 38,
+                        child: TextField(
+                          controller: _urlCtrl,
+                          onSubmitted: (v) => _openUrl(v),
+                          style: TextStyle(fontSize: 12.5, color: c.textPrimary),
+                          decoration: const InputDecoration(
+                            hintText: '输入活动网址回车跳转',
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: '刷新',
+                      icon: const Icon(Icons.refresh_rounded, size: 19),
+                      onPressed: () => _webCtrl?.reload(),
+                    ),
+                    FilledButton.icon(
+                      onPressed: _openCapturedDrawer,
+                      icon: const Icon(Icons.radar_rounded, size: 16),
+                      label: Text('已捕获 $capturedCount'),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 9,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_progress > 0 && _progress < 1)
+                LinearProgressIndicator(
+                  value: _progress,
+                  minHeight: 2.5,
+                  color: c.gold,
+                  backgroundColor: c.border,
+                ),
+              Expanded(
+                child: InAppWebView(
+                  initialUrlRequest: URLRequest(url: WebUri(_activeUrl!)),
+                  initialUserScripts: UnmodifiableListView([
+                    UserScript(
+                      source: kSnifferInterceptorJs,
+                      injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+                    ),
+                  ]),
+                  initialSettings: InAppWebViewSettings(
+                    javaScriptEnabled: true,
+                    domStorageEnabled: true,
+                    thirdPartyCookiesEnabled: true,
+                    userAgent: kDesktopChromeUa,
+                  ),
+                  onWebViewCreated: (ctrl) {
+                    _webCtrl = ctrl;
+                    ctrl.addJavaScriptHandler(
+                      handlerName: 'dnfSnifferCapture',
+                      callback: (args) {
+                        if (args.isNotEmpty && args.first is Map) {
+                          final map = Map<String, dynamic>.from(
+                            args.first as Map,
+                          );
+                          widget.controller.ingestRawCapture(map);
+                        }
+                        return null;
+                      },
+                    );
+                  },
+                  onProgressChanged: (_, p) {
+                    if (mounted) setState(() => _progress = p / 100.0);
+                  },
+                  onLoadStop: (ctrl, url) async {
+                    final u = url?.toString();
+                    if (u != null && u.startsWith('http')) {
+                      _urlCtrl.text = u;
+                      await pullWebViewCookiesToJar(
+                        widget.controller.cookieJar,
+                        extraUrls: [u],
+                      );
+                    }
+                  },
+                ),
+              ),
+            ],
+          );
+        }
+
+        // Portal directory view
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final pad = constraints.maxWidth >= 600 ? 20.0 : 14.0;
+            return CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.all(pad),
+                  sliver: SliverList(
+                    delegate: SliverChildListDelegate([
+                      Container(
+                        padding: EdgeInsets.all(
+                          constraints.maxWidth >= 600 ? 20 : 16,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.surface,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: c.border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.radar_rounded,
+                                  size: 20,
+                                  color: c.gold,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    '活动抓包采集器',
+                                    style: TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w700,
+                                      color: c.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                                if (capturedCount > 0)
+                                  FilledButton.tonalIcon(
+                                    onPressed: _openCapturedDrawer,
+                                    icon: const Icon(
+                                      Icons.checklist_rounded,
+                                      size: 16,
+                                    ),
+                                    label: Text('查看已捕获 ($capturedCount)'),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              '在内置浏览器打开任意 DNF 官网活动页并点击领奖按钮，自动拦截 AMS / IDE / 心悦接口并一键保存为可复用规则。',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: c.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _urlCtrl,
+                                    onSubmitted: (v) => _openUrl(v),
+                                    decoration: const InputDecoration(
+                                      hintText:
+                                          '粘贴任意 DNF 活动网址，例如 https://dnf.qq.com/cp/...',
+                                      prefixIcon: Icon(
+                                        Icons.link_rounded,
+                                        size: 18,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                FilledButton.icon(
+                                  onPressed: () => _openUrl(_urlCtrl.text),
+                                  icon: const Icon(
+                                    Icons.open_in_browser_rounded,
+                                    size: 17,
+                                  ),
+                                  label: const Text('打开采集'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      Text(
+                        '官方常用活动直达',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: c.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ]),
+                  ),
+                ),
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(pad, 0, pad, 24),
+                  sliver: SliverGrid(
+                    gridDelegate:
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: 340,
+                      mainAxisSpacing: 10,
+                      crossAxisSpacing: 10,
+                      mainAxisExtent: 112,
+                    ),
+                    delegate: SliverChildBuilderDelegate(
+                      (context, idx) {
+                        final portal = kDnfPresetPortals[idx];
+                        return Material(
+                          color: c.surface,
+                          borderRadius: BorderRadius.circular(14),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () =>
+                                _openUrl(portal.url, portalName: portal.name),
+                            child: Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: c.border),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          portal.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: c.textPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: c.surfaceElevated,
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          portal.category,
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            color: c.textSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Expanded(
+                                    child: Text(
+                                      portal.description,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        height: 1.35,
+                                        color: c.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                      childCount: kDnfPresetPortals.length,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class _CapturedRequestsSheet extends StatefulWidget {
+  const _CapturedRequestsSheet({
+    required this.controller,
+    required this.defaultName,
+    required this.defaultUrl,
+    required this.scrollController,
+  });
+
+  final AppController controller;
+  final String defaultName;
+  final String defaultUrl;
+  final ScrollController scrollController;
+
+  @override
+  State<_CapturedRequestsSheet> createState() => _CapturedRequestsSheetState();
+}
+
+class _CapturedRequestsSheetState extends State<_CapturedRequestsSheet> {
+  final Set<String> _selectedIds = {};
+  late final TextEditingController _nameCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.defaultName);
+    for (final c in widget.controller.capturedRequests) {
+      _selectedIds.add(c.id);
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        final items = widget.controller.capturedRequests;
+        final selected =
+            items.where((e) => _selectedIds.contains(e.id)).toList();
+
+        return Container(
+          decoration: BoxDecoration(
+            color: c.surface,
+            borderRadius:
+                const BorderRadius.vertical(top: Radius.circular(22)),
+            border: Border.all(color: c.border),
+          ),
+          child: Column(
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 38,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: c.border,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 12, 10),
+                child: Row(
+                  children: [
+                    Text(
+                      '已捕获的领奖接口（${items.length}）',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (items.isNotEmpty)
+                      TextButton(
+                        onPressed: () {
+                          widget.controller.clearCapturedRequests();
+                          _selectedIds.clear();
+                        },
+                        child: const Text('清空'),
+                      ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              if (items.isEmpty)
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      '暂未捕获到请求。请在活动页面内点击领奖/签到按钮。',
+                      style: TextStyle(fontSize: 13, color: c.textMuted),
+                    ),
+                  ),
+                )
+              else ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: TextField(
+                    controller: _nameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: '保存为新活动名称',
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: ListView.separated(
+                    controller: widget.scrollController,
+                    padding: const EdgeInsets.all(16),
+                    itemCount: items.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (_, idx) {
+                      final req = items[idx];
+                      final checked = _selectedIds.contains(req.id);
+                      return Container(
+                        decoration: BoxDecoration(
+                          color: c.surfaceElevated,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: c.border),
+                        ),
+                        child: CheckboxListTile(
+                          value: checked,
+                          activeColor: c.gold,
+                          onChanged: (v) {
+                            setState(() {
+                              if (v == true) {
+                                _selectedIds.add(req.id);
+                              } else {
+                                _selectedIds.remove(req.id);
+                              }
+                            });
+                          },
+                          title: Text(
+                            req.suggestedName,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                          subtitle: Text(
+                            req.summary,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontFamily: 'monospace',
+                              color: c.textSecondary,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: selected.isEmpty
+                              ? null
+                              : () async {
+                                  await widget.controller.saveCapturedAsActivity(
+                                    name: _nameCtrl.text,
+                                    category: '官网活动',
+                                    url: widget.defaultUrl,
+                                    selected: selected,
+                                  );
+                                  if (!context.mounted) return;
+                                  Navigator.of(context).pop();
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        '已保存为新活动（共 ${selected.length} 个步骤）',
+                                      ),
+                                    ),
+                                  );
+                                },
+                          icon: const Icon(Icons.save_rounded, size: 17),
+                          label: Text('保存选中的 ${selected.length} 条为新活动'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

@@ -1,9 +1,42 @@
-node_modules/
-out/
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.env
+.env.local
+
+# IntelliJ / IDE
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/*
+!/build/icon.png
+!/build/icon.ico
 dist/
 release/
 logs/
-*.log
-.DS_Store
-.env
-.env.local
+
+# Android local config
+android/local.properties
+android/.gradle/
+android/captures/
+android/gradlew
+android/gradlew.bat
+
+# Windows ephemeral
+windows/flutter/ephemeral/
