@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./build/icon.png" width="112" height="112" alt="DNF 蚊子腿领奖助手图标" />
+</p>
+
 # DNF 蚊子腿领奖助手 (DNF Helper)
 
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc-sa/4.0/)

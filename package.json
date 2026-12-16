@@ -22,14 +22,17 @@
     "copyright": "Copyright © 2026 TimeEternal",
     "asar": true,
     "directories": {
+      "buildResources": "build",
       "output": "release"
     },
     "files": [
       "out/**/*",
+      "build/icon.png",
       "package.json",
       "!node_modules/**/*"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "portable",

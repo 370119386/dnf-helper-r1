@@ -17,6 +17,7 @@ function createMainWindow(): BrowserWindow {
     minWidth: 960,
     minHeight: 640,
     title: 'DNF 蚊子腿领奖助手',
+    icon: join(app.getAppPath(), 'build/icon.png'),
     backgroundColor: '#0b0f19',
     autoHideMenuBar: true,
     show: false,
