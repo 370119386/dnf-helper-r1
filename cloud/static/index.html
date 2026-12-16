@@ -349,6 +349,23 @@
       </div>
     </div>
 
+    <div id="liveProgressCard" class="card hidden" style="border: 1px solid #BBD4FF; background: linear-gradient(180deg, #F6F9FF 0%, #FFFFFF 100%);">
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+        <div class="row">
+          <span class="pill pill-primary">实时执行进度</span>
+          <strong id="liveProgressTitle">正在准备执行...</strong>
+        </div>
+        <span id="liveProgressCounter" class="pill pill-muted mono">0 / 0</span>
+      </div>
+      <div style="width: 100%; height: 8px; border-radius: 999px; background: #E5ECF8; overflow: hidden; margin-bottom: 10px;">
+        <div id="liveProgressBar" style="width: 0%; height: 100%; background: var(--primary); transition: width 0.25s ease;"></div>
+      </div>
+      <div id="liveProgressStep" class="muted" style="margin-bottom: 6px;">当前步骤：-</div>
+      <div id="liveProgressStats" class="muted" style="margin-bottom: 8px; font-size: 13px;"></div>
+      <div id="liveProgressRewards" style="margin-bottom: 10px; color: var(--success); font-size: 13px; display: none;"></div>
+      <pre id="liveProgressLogs" class="mono" style="margin: 0; padding: 12px; border-radius: 12px; background: #141821; color: #DCE4F2; font-size: 11.5px; max-height: 220px; overflow-y: auto; white-space: pre-wrap;"></pre>
+    </div>
+
     <div class="tabs">
       <button class="tab-btn active" data-tab="accounts">托管账号</button>
       <button class="tab-btn" data-tab="settings">定时与系统设置</button>
@@ -455,7 +472,8 @@
     <section id="tab-history" class="tab-panel hidden">
       <div class="card">
         <strong style="font-size: 16px;">最近执行战报与日志</strong>
-        <div class="muted" style="margin: 4px 0 14px;">保留最近 60 批次执行记录</div>
+        <div class="muted" style="margin: 4px 0 14px;">保留最近 60 批次执行记录（执行过程中实时显示当前进度与日志）</div>
+        <div id="liveHistoryBox"></div>
         <div id="historyList"></div>
       </div>
     </section>
@@ -581,12 +599,14 @@
     }
 
     function renderHistory(history) {
+      lastHistory = history || [];
       const box = $('historyList');
-      if (!history.length) {
-        box.innerHTML = '<div class="muted">暂无云端执行记录</div>';
+      const liveShowing = !!(lastStatus && lastStatus.isRunning && lastStatus.progress);
+      if (!lastHistory.length) {
+        box.innerHTML = liveShowing ? '' : '<div class="muted">暂无云端执行记录</div>';
         return;
       }
-      box.innerHTML = history.map((b) => {
+      box.innerHTML = lastHistory.map((b) => {
         const triggerText = b.trigger === 'schedule' ? '定时触发' : '手动触发';
         const iyuu = b.iyuuResult
           ? (b.iyuuResult.ok
@@ -595,13 +615,18 @@
           : '<span class="pill pill-muted">未推送</span>';
         const accHtml = (b.accounts || []).map((a) => {
           const logsText = (a.logs || []).map((l) => `[${l.timestamp}] [${l.level}] ${l.message}`).join('\n');
+          const successItems = (a.successDetails || []).map((d) => {
+            const name = d.activityName ? `${d.activityName} · ${d.stepName}` : d.stepName;
+            return d.rewards && d.rewards.length ? `${name}（${d.rewards.join('、')}）` : name;
+          });
           return `
             <div style="padding: 10px 12px; background: var(--surface-soft); border-radius: 12px; margin-top: 8px;">
               <div class="row" style="justify-content: space-between;">
                 <strong>${esc(a.label || a.uin)} (${esc(a.uin)})</strong>
                 <span class="muted">成功 ${a.successCount} · 已领 ${a.alreadyClaimedCount} · 未达标 ${a.notQualifiedCount} · 失败 ${a.errorCount}</span>
               </div>
-              ${(a.rewards || []).length ? `<div style="margin-top:4px; color: var(--success); font-size:13px;">获得：${esc(a.rewards.join('、'))}</div>` : ''}
+              ${(a.rewards || []).length ? `<div style="margin-top:4px; color: var(--success); font-size:13px;">获得奖励（${a.rewards.length}项）：${esc(a.rewards.join('、'))}</div>` : ''}
+              ${successItems.length ? `<div style="margin-top:4px; color: var(--text-2); font-size:12.5px;">成功明细：${esc(successItems.join('；'))}</div>` : ''}
               ${logsText ? `<details style="margin-top:6px;"><summary class="muted" style="cursor:pointer;">查看步骤日志 (${a.logs.length} 条)</summary><pre class="mono" style="font-size:11.5px; white-space:pre-wrap; margin:8px 0 0;">${esc(logsText)}</pre></details>` : ''}
             </div>
           `;
@@ -621,6 +646,131 @@
       }).join('');
     }
 
+    let pollTimer = null;
+    let wasRunning = false;
+    let lastStatus = null;
+    let lastHistory = [];
+
+    function renderLiveHistoryBox(statusData) {
+      const box = $('liveHistoryBox');
+      if (!box) return;
+      const p = statusData && statusData.progress;
+      if (!statusData || !statusData.isRunning || !p) {
+        box.innerHTML = '';
+        return;
+      }
+      const triggerText = p.trigger === 'schedule' ? '定时触发' : '手动触发';
+      const done = Number(p.completedSteps || 0);
+      const total = Number(p.totalSteps || 0);
+      const pct = total > 0 ? Math.min(100, Math.round((done * 100) / total)) : 0;
+      const act = p.currentActivity || '准备中';
+      const step = p.currentStep || '-';
+      const rewards = p.rewards || [];
+      const lines = (p.recentLogs || []).map((l) => {
+        const tag = l.activityName ? `[${l.activityName}] ` : '';
+        return `${(l.timestamp || '').slice(11, 19)} [${l.level}] ${tag}${l.message}`;
+      });
+      box.innerHTML = `
+        <div style="border: 1px solid #BBD4FF; background: linear-gradient(180deg, #F6F9FF 0%, #FFFFFF 100%); border-radius: 16px; padding: 14px; margin-bottom: 12px;">
+          <div class="row" style="justify-content: space-between;">
+            <div class="row">
+              <span class="pill pill-primary">${triggerText}</span>
+              <strong>${esc(p.startedAt || '')}</strong>
+            </div>
+            <span class="pill pill-warn">执行中 · ${done}/${total} (${pct}%)</span>
+          </div>
+          <div style="padding: 10px 12px; background: var(--surface-soft); border-radius: 12px; margin-top: 8px;">
+            <div class="row" style="justify-content: space-between;">
+              <strong>${esc(p.currentLabel || p.currentUin)} (${esc(p.currentUin)}) · 账号 ${p.accountIndex}/${p.accountTotal}</strong>
+              <span class="muted">成功 ${p.successCount || 0} · 已领 ${p.alreadyClaimedCount || 0} · 未达标 ${p.notQualifiedCount || 0} · 失败 ${p.errorCount || 0}</span>
+            </div>
+            <div style="width: 100%; height: 6px; border-radius: 999px; background: #E5ECF8; overflow: hidden; margin: 8px 0;">
+              <div style="width: ${pct}%; height: 100%; background: var(--primary); transition: width 0.25s ease;"></div>
+            </div>
+            <div class="muted" style="font-size: 12.5px;">当前步骤：${esc(act)} → ${esc(step)}</div>
+            ${rewards.length ? `<div style="margin-top:4px; color: var(--success); font-size:13px;">已获得奖励（${rewards.length}项）：${esc(rewards.join('、'))}</div>` : ''}
+            <details open style="margin-top:6px;">
+              <summary class="muted" style="cursor:pointer;">实时步骤日志 (最近 ${lines.length} 条)</summary>
+              <pre class="mono" style="font-size:11.5px; white-space:pre-wrap; margin:8px 0 0; max-height: 220px; overflow-y: auto;">${esc(lines.length ? lines.join('\n') : '正在初始化请求通道...')}</pre>
+            </details>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderLiveProgress(statusData) {
+      lastStatus = statusData;
+      renderLiveHistoryBox(statusData);
+      const card = $('liveProgressCard');
+      const p = statusData.progress;
+      if (!statusData.isRunning || !p) {
+        card.classList.add('hidden');
+        return;
+      }
+      card.classList.remove('hidden');
+      const done = Number(p.completedSteps || 0);
+      const total = Number(p.totalSteps || 0);
+      const pct = total > 0 ? Math.min(100, Math.round((done * 100) / total)) : 0;
+      $('liveProgressTitle').textContent = `正在执行：${p.currentLabel || p.currentUin} (${p.currentUin}) · 账号 ${p.accountIndex}/${p.accountTotal}`;
+      $('liveProgressCounter').textContent = `${done} / ${total} (${pct}%)`;
+      $('liveProgressBar').style.width = `${pct}%`;
+      const act = p.currentActivity || '准备中';
+      const step = p.currentStep || '-';
+      $('liveProgressStep').textContent = `当前活动：${act}  →  步骤：${step}`;
+      $('liveProgressStats').textContent = `实时统计：成功 ${p.successCount || 0} · 已领 ${p.alreadyClaimedCount || 0} · 未达标 ${p.notQualifiedCount || 0} · 失败 ${p.errorCount || 0}`;
+      const rewards = p.rewards || [];
+      const rewardsEl = $('liveProgressRewards');
+      if (rewards.length) {
+        rewardsEl.style.display = 'block';
+        rewardsEl.textContent = `已获得奖励（${rewards.length}项）：${rewards.join('、')}`;
+      } else {
+        rewardsEl.style.display = 'none';
+        rewardsEl.textContent = '';
+      }
+
+      const logsBox = $('liveProgressLogs');
+      const lines = (p.recentLogs || []).map((l) => {
+        const tag = l.activityName ? `[${l.activityName}] ` : '';
+        return `${(l.timestamp || '').slice(11, 19)} [${l.level}] ${tag}${l.message}`;
+      });
+      logsBox.textContent = lines.length ? lines.join('\n') : '正在初始化请求通道...';
+      logsBox.scrollTop = logsBox.scrollHeight;
+    }
+
+    function ensureProgressPolling(isRunning) {
+      if (isRunning) {
+        wasRunning = true;
+        if (!pollTimer) {
+          pollTimer = setInterval(async () => {
+            try {
+              const s = await api('/status');
+              $('statStatus').innerHTML = `${s.isRunning ? '<span class="pill pill-warn">执行中</span>' : '<span class="pill pill-success">空闲待命</span>'} <span class="pill pill-primary">已开推送 ${s.pushEnabledHostedCount ?? 0} 号</span>`;
+              renderLiveProgress(s);
+              if (!lastHistory.length) {
+                renderHistory(lastHistory);
+              }
+              if (!s.isRunning && wasRunning) {
+                wasRunning = false;
+                clearInterval(pollTimer);
+                pollTimer = null;
+                await refreshAll();
+                showToast('云端执行已完成，战报已更新');
+              }
+            } catch {
+              clearInterval(pollTimer);
+              pollTimer = null;
+            }
+          }, 1200);
+        }
+      } else {
+        wasRunning = false;
+        if (pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      }
+    }
+
     async function refreshAll() {
       const [statusData, accData, actData, histData] = await Promise.all([
         api('/status'),
@@ -633,6 +783,8 @@
       $('statNextRun').textContent = statusData.nextRunTimes.length ? statusData.nextRunTimes.join(', ') : '未启用定时';
       $('statActivities').textContent = `${statusData.activityCount} 项 (v${statusData.activityVersion})`;
       $('statStatus').innerHTML = `${statusData.isRunning ? '<span class="pill pill-warn">执行中</span>' : '<span class="pill pill-success">空闲待命</span>'} <span class="pill pill-primary">已开推送 ${statusData.pushEnabledHostedCount ?? 0} 号</span>`;
+      renderLiveProgress(statusData);
+      ensureProgressPolling(!!statusData.isRunning);
 
       scheduleTimes = [...(statusData.scheduleTimes || ['12:00'])];
       $('scheduleEnabledChk').checked = !!statusData.scheduleEnabled;
@@ -679,7 +831,8 @@
     window.runSingle = async (uin) => {
       const res = await api('/run', { method: 'POST', body: { uin } });
       showToast(res.message);
-      setTimeout(() => refreshAll().catch(() => {}), 2500);
+      await refreshAll();
+      if (res.started) ensureProgressPolling(true);
     };
 
     window.deleteAccount = async (uin) => {
@@ -719,7 +872,8 @@
     $('runAllBtn').addEventListener('click', async () => {
       const res = await api('/run', { method: 'POST', body: {} });
       showToast(res.message);
-      setTimeout(() => refreshAll().catch(() => {}), 3000);
+      await refreshAll();
+      if (res.started) ensureProgressPolling(true);
     });
 
     $('refreshAllBtn').addEventListener('click', async () => {

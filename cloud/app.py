@@ -82,6 +82,7 @@ class CloudRuntime:
         self.run_lock = asyncio.Lock()
         self.is_running = False
         self.current_target: Optional[str] = None
+        self.progress: Optional[dict[str, Any]] = None
         self.background_tasks: set[asyncio.Task[Any]] = set()
 
     def sync_scheduler(self) -> None:
@@ -144,15 +145,69 @@ class CloudRuntime:
                 else:
                     targets = [a for a in raw_accounts if a.get("enabled", True)]
 
-                for entry in targets:
+                for acc_idx, entry in enumerate(targets, start=1):
                     uin = entry.get("uin") or ""
                     account = entry.get("account") or {}
+                    label = entry.get("label") or account.get("nickname") or uin
                     cookies = entry.get("cookies") or []
+                    recent_logs: list[dict[str, str]] = []
+                    live_rewards: list[str] = []
+                    self.progress = {
+                        "trigger": trigger,
+                        "startedAt": started_at,
+                        "accountIndex": acc_idx,
+                        "accountTotal": len(targets),
+                        "currentUin": uin,
+                        "currentLabel": label,
+                        "currentActivity": "",
+                        "currentStep": "初始化中...",
+                        "completedSteps": 0,
+                        "totalSteps": 0,
+                        "successCount": 0,
+                        "alreadyClaimedCount": 0,
+                        "notQualifiedCount": 0,
+                        "errorCount": 0,
+                        "rewards": live_rewards,
+                        "recentLogs": recent_logs,
+                    }
+
+                    def _on_progress(done: int, total: int, act_name: str, step_name: str) -> None:
+                        if self.progress is None:
+                            return
+                        self.progress["completedSteps"] = done
+                        self.progress["totalSteps"] = total
+                        self.progress["currentActivity"] = act_name
+                        self.progress["currentStep"] = step_name
+
+                    def _on_log(log_entry: dict[str, str]) -> None:
+                        recent_logs.append(log_entry)
+                        if len(recent_logs) > 40:
+                            del recent_logs[: len(recent_logs) - 40]
+
+                    def _on_step_result(step_res: dict[str, Any]) -> None:
+                        if self.progress is None:
+                            return
+                        outcome = step_res.get("outcome")
+                        if outcome == "success":
+                            self.progress["successCount"] = int(self.progress.get("successCount") or 0) + 1
+                        elif outcome == "already_claimed":
+                            self.progress["alreadyClaimedCount"] = int(self.progress.get("alreadyClaimedCount") or 0) + 1
+                        elif outcome == "not_qualified":
+                            self.progress["notQualifiedCount"] = int(self.progress.get("notQualifiedCount") or 0) + 1
+                        elif outcome in ("error", "rate_limited", "auth_expired"):
+                            self.progress["errorCount"] = int(self.progress.get("errorCount") or 0) + 1
+                        step_rewards = step_res.get("rewards") or []
+                        if step_rewards:
+                            live_rewards.extend(str(item) for item in step_rewards if item)
+
                     summary, updated_cookies, logs = await run_activities_batch(
                         account=account,
                         cookies=cookies,
                         activities=activities,
                         settings=cfg,
+                        on_progress=_on_progress,
+                        on_log=_on_log,
+                        on_step_result=_on_step_result,
                     )
                     await self.storage.save_account_run_result(
                         uin,
@@ -220,6 +275,7 @@ class CloudRuntime:
             finally:
                 self.is_running = False
                 self.current_target = None
+                self.progress = None
 
 
 def create_app(data_dir: Optional[str] = None) -> FastAPI:
@@ -301,6 +357,7 @@ def create_app(data_dir: Optional[str] = None) -> FastAPI:
             "nextRunTimes": runtime.get_next_run_times(),
             "isRunning": runtime.is_running,
             "currentTarget": runtime.current_target,
+            "progress": runtime.progress,
             "hostedCount": len(accounts),
             "enabledHostedCount": sum(1 for a in accounts if a.get("enabled")),
             "pushEnabledHostedCount": sum(1 for a in accounts if a.get("hasIyuuToken")),

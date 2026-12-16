@@ -386,7 +386,9 @@ class CloudStorage:
                 "notQualifiedCount": summary.get("notQualifiedCount", 0),
                 "errorCount": summary.get("errorCount", 0),
                 "authExpired": bool(summary.get("authExpired")),
+                "authExpiredActivities": list(summary.get("authExpiredActivities") or []),
                 "rewards": list(summary.get("rewards") or []),
+                "successDetails": list(summary.get("successDetails") or []),
             }
             self._accounts[uin] = entry
             self._write_json_atomic(self.accounts_path, self._accounts)

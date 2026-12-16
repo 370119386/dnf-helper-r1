@@ -21,7 +21,7 @@ from engine import (  # noqa: E402
     parse_tencent_api_response,
     sign_chronicle_request,
 )
-from iyuu import group_reports_by_iyuu_token, parse_iyuu_tokens  # noqa: E402
+from iyuu import format_batch_report, group_reports_by_iyuu_token, parse_iyuu_tokens  # noqa: E402
 
 try:
     from fastapi.testclient import TestClient  # noqa: E402
@@ -139,6 +139,43 @@ class EngineUnitTests(unittest.TestCase):
         self.assertEqual([r["uin"] for r in groups["TOK_C"]], ["333"])
         self.assertNotIn("TOK_DEFAULT", groups)
         self.assertEqual(sum(len(v) for v in groups.values()), 4)
+
+    def test_format_batch_report_full_rewards_and_details(self) -> None:
+        rewards = [f"奖励{i}" for i in range(1, 16)]
+        title, desp = format_batch_report(
+            {
+                "trigger": "manual",
+                "finishedAt": "2026-12-16T20:10:00+08:00",
+                "accounts": [
+                    {
+                        "uin": "511625299",
+                        "label": "QQ 511625299",
+                        "areaName": "山东三区",
+                        "roleName": "剑魂",
+                        "successCount": 2,
+                        "alreadyClaimedCount": 25,
+                        "notQualifiedCount": 14,
+                        "errorCount": 1,
+                        "authExpired": True,
+                        "authExpiredActivities": ["DNF 道聚城每日聚豆签到 (长期)"],
+                        "rewards": rewards,
+                        "successDetails": [
+                            {
+                                "activityName": "心悦游戏特权专区 (长期)",
+                                "stepName": "心悦特权每日礼包/成就点",
+                                "rewards": [],
+                                "message": "请求成功",
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+        self.assertIn("获15项奖励", title)
+        self.assertNotIn("登录态失效", title)
+        self.assertIn("奖励15", desp)
+        self.assertIn("心悦游戏特权专区 (长期) · 心悦特权每日礼包/成就点", desp)
+        self.assertIn("DNF 道聚城每日聚豆签到 (长期)", desp)
 
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi not installed in host python")

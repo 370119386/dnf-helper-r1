@@ -2258,6 +2258,9 @@ async def run_activities_batch(
     cookies: list[dict[str, Any]],
     activities: list[dict[str, Any]],
     settings: dict[str, Any],
+    on_progress: Optional[Callable[[int, int, str, str], None]] = None,
+    on_log: Optional[Callable[[dict[str, str]], None]] = None,
+    on_step_result: Optional[Callable[[dict[str, Any]], None]] = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, str]]]:
     """Execute all enabled activities for one account and return (summary, updated_cookies, logs)."""
     run_id = str(uuid.uuid4())
@@ -2267,6 +2270,7 @@ async def run_activities_batch(
     all_rewards: list[str] = []
     logs: list[dict[str, str]] = []
     auth_expired = False
+    auth_expired_activities: list[str] = []
 
     min_delay = int(settings.get("minDelayMs", 900))
     max_delay = int(settings.get("maxDelayMs", 1600))
@@ -2274,8 +2278,6 @@ async def run_activities_batch(
     stop_on_auth = settings.get("stopOnAuthExpired", True)
 
     def emit(level: str, message: str, activity_name: Optional[str] = None, step_name: Optional[str] = None) -> None:
-        if len(logs) >= 600:
-            return
         entry = {
             "level": level,
             "timestamp": now_shanghai_iso(),
@@ -2285,9 +2287,20 @@ async def run_activities_batch(
             entry["activityName"] = activity_name
         if step_name:
             entry["stepName"] = step_name
-        logs.append(entry)
+        if len(logs) < 600:
+            logs.append(entry)
+        if on_log is not None:
+            on_log(entry)
 
     enabled_activities = [a for a in activities if isinstance(a, dict) and a.get("enabled", True) is not False]
+    total_steps_planned = sum(
+        len([s for s in (a.get("steps") or []) if isinstance(s, dict) and s.get("enabled", True) is not False])
+        for a in enabled_activities
+    )
+    completed_steps = 0
+    if on_progress is not None:
+        on_progress(0, total_steps_planned, "", "准备开始执行")
+
     emit(
         "info",
         f"开始执行任务批次：共 {len(enabled_activities)} 个已启用活动（账号：{account.get('uin') or '未知'}）",
@@ -2306,6 +2319,9 @@ async def run_activities_batch(
 
             for idx, step in enumerate(enabled_steps):
                 step_name = str(step.get("name") or "")
+                if on_progress is not None:
+                    on_progress(completed_steps, total_steps_planned, act_name, step_name)
+
                 max_retries = _as_int(step.get("maxRetries"))
                 if max_retries is None:
                     max_retries = default_retries
@@ -2334,9 +2350,15 @@ async def run_activities_batch(
                     if res["outcome"] != "rate_limited" or attempt == max_retries:
                         break
 
+                completed_steps += 1
+                if on_progress is not None:
+                    on_progress(completed_steps, total_steps_planned, act_name, step_name)
+
                 if final_res is not None:
                     results.append(final_res)
                     all_rewards.extend(final_res.get("rewards") or [])
+                    if on_step_result is not None:
+                        on_step_result(final_res)
                     emit(
                         _level_from_outcome(final_res["outcome"]),
                         f"[{final_res['outcome']}] {final_res['message']}",
@@ -2345,7 +2367,13 @@ async def run_activities_batch(
                     )
                     if final_res["outcome"] == "auth_expired":
                         auth_expired = True
+                        if act_name and act_name not in auth_expired_activities:
+                            auth_expired_activities.append(act_name)
                         if stop_on_auth:
+                            skipped = len(enabled_steps) - idx - 1
+                            completed_steps += max(0, skipped)
+                            if on_progress is not None and skipped > 0:
+                                on_progress(completed_steps, total_steps_planned, act_name, step_name)
                             emit(
                                 "warn",
                                 f"活动【{act_name}】登录态失效，跳过该活动剩余步骤并继续其他独立通道活动。",
@@ -2366,20 +2394,32 @@ async def run_activities_batch(
                         await asyncio.sleep(delay_ms / 1000.0)
 
     finished_at = now_shanghai_iso()
+    success_details = [
+        {
+            "activityName": r["activityName"],
+            "stepName": r["stepName"],
+            "rewards": list(r.get("rewards") or []),
+            "message": r["message"],
+        }
+        for r in results
+        if r["outcome"] == "success"
+    ]
     summary = {
         "runId": run_id,
         "startedAt": started_at,
         "finishedAt": finished_at,
         "accountUin": account.get("uin"),
         "totalSteps": len(results),
-        "successCount": sum(1 for r in results if r["outcome"] == "success"),
+        "successCount": len(success_details),
         "alreadyClaimedCount": sum(1 for r in results if r["outcome"] == "already_claimed"),
         "notQualifiedCount": sum(1 for r in results if r["outcome"] == "not_qualified"),
         "errorCount": sum(
             1 for r in results if r["outcome"] in ("error", "rate_limited", "auth_expired")
         ),
         "authExpired": auth_expired,
+        "authExpiredActivities": auth_expired_activities,
         "rewards": all_rewards,
+        "successDetails": success_details,
     }
     emit(
         "warn" if summary["errorCount"] > 0 else "success",

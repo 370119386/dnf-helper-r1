@@ -80,20 +80,27 @@ async def send_iyuu_message(token: str, title: str, desp: str) -> dict[str, Any]
         return {"ok": False, "statusCode": 0, "message": f"IYUU 请求异常：{exc}"}
 
 
+def _is_only_legacy_daoju_expired(item: dict[str, Any]) -> bool:
+    expired_acts = item.get("authExpiredActivities") or []
+    return bool(expired_acts) and all("道聚城" in str(name) for name in expired_acts)
+
+
 def format_batch_report(batch: dict[str, Any]) -> tuple[str, str]:
-    """Build concise title and Markdown report body for a cloud batch run."""
+    """Build concise title and detailed Markdown report body for a cloud batch run."""
     accounts = batch.get("accounts") or []
     trigger = batch.get("trigger") or "schedule"
     trigger_label = "定时自动" if trigger == "schedule" else "手动触发"
     finished_at = batch.get("finishedAt") or ""
 
     total_accounts = len(accounts)
-    expired_accounts = [a for a in accounts if a.get("authExpired")]
+    core_expired_accounts = [
+        a for a in accounts if a.get("authExpired") and not _is_only_legacy_daoju_expired(a)
+    ]
     total_rewards = sum(len(a.get("rewards") or []) for a in accounts)
     total_success = sum(int(a.get("successCount") or 0) for a in accounts)
 
-    if expired_accounts:
-        title = f"DNF云端领奖提醒：{len(expired_accounts)}个账号登录态失效"
+    if core_expired_accounts:
+        title = f"DNF云端领奖提醒：{len(core_expired_accounts)}个账号登录态失效"
     elif total_rewards > 0:
         title = f"DNF云端领奖战报：{total_accounts}号完成，获{total_rewards}项奖励"
     else:
@@ -120,7 +127,17 @@ def format_batch_report(batch: dict[str, Any]) -> tuple[str, str]:
         lines.append(header)
 
         if item.get("authExpired"):
-            lines.append("- **状态告警**：Cookie 或助手登录态已过期，请在客户端重新「QQ 一码双登」后上传托管")
+            expired_acts = [str(x) for x in (item.get("authExpiredActivities") or []) if str(x).strip()]
+            if _is_only_legacy_daoju_expired(item):
+                lines.append(
+                    f"- **通道提示**：`{'、'.join(expired_acts)}` 需老版道聚城传统 `skey` 登录态（可在客户端「高级凭据 -> 同步道聚城域」后重新上传），其余活动已正常执行。"
+                )
+            elif expired_acts:
+                lines.append(
+                    f"- **状态告警**：以下活动登录态已过期（`{'、'.join(expired_acts)}`），请在客户端重新「QQ 一码双登」后上传托管。"
+                )
+            else:
+                lines.append("- **状态告警**：Cookie 或助手登录态已过期，请在客户端重新「QQ 一码双登」后上传托管。")
 
         lines.append(
             f"- **执行统计**：成功 `{item.get('successCount', 0)}` · "
@@ -129,14 +146,28 @@ def format_batch_report(batch: dict[str, Any]) -> tuple[str, str]:
             f"失败 `{item.get('errorCount', 0)}`"
         )
 
-        rewards = item.get("rewards") or []
+        rewards = [str(r) for r in (item.get("rewards") or []) if str(r).strip()]
         if rewards:
-            preview = "、".join(str(r) for r in rewards[:12])
-            if len(rewards) > 12:
-                preview += f" 等共 {len(rewards)} 项"
-            lines.append(f"- **本次收获**：{preview}")
-        else:
+            lines.append(f"- **本次收获（共 {len(rewards)} 项）**：{'、'.join(rewards)}")
+
+        success_details = item.get("successDetails") or []
+        extra_success = [
+            d for d in success_details if isinstance(d, dict) and not (d.get("rewards") or [])
+        ]
+        if extra_success:
+            lines.append(f"- **成功执行明细（无商品名直发奖励/前置步骤，共 {len(extra_success)} 项）**：")
+            for d in extra_success:
+                act_name = str(d.get("activityName") or "").strip()
+                step_name = str(d.get("stepName") or "").strip()
+                msg = str(d.get("message") or "").strip()
+                desc = f"{act_name} · {step_name}" if act_name else step_name
+                if msg and msg not in ("请求成功", "ok"):
+                    lines.append(f"  - {desc}：{msg}")
+                else:
+                    lines.append(f"  - {desc}")
+        elif not rewards:
             lines.append("- **本次收获**：今日暂无新增奖励")
+
         lines.append("")
 
     return title, "\n".join(lines)
