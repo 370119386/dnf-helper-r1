@@ -54,6 +54,28 @@ String buildClsqVerifyHeader(String token, String uin, String userId) {
   return base64Encode(utf8.encode('$token;$uin;$userId'));
 }
 
+/// Extract a valid circle ID (`cleId` / `cirId`) from `/circle/getrecocirclelist` or `/circle/getgamecircle`.
+/// Official API returns `data` as a JSON array directly (with `cleId`), while older mocks may nest `data.list`.
+String? extractCircleIdFromPayload(dynamic payload) {
+  if (payload is! Map) return null;
+  final data = payload['data'];
+  final candidates = <dynamic>[
+    if (data is List) data,
+    if (data is Map) ...[data['list'], data['circles'], data['items']],
+    payload['list'],
+  ];
+  for (final arr in candidates) {
+    if (arr is! List) continue;
+    for (final item in arr) {
+      if (item is! Map) continue;
+      final raw = item['cleId'] ?? item['cirId'] ?? item['circleId'] ?? item['id'];
+      final str = raw?.toString().trim() ?? '';
+      if (str.isNotEmpty && str != '0') return str;
+    }
+  }
+  return null;
+}
+
 /// Extract the real 10-digit DNF Assistant `uniqueRoleId` from `/game/mainroles` or `/game/allrolelistv2`.
 String? extractUniqueRoleIdFromPayload(
   dynamic payload, {
@@ -210,6 +232,9 @@ Future<StepExecutionResult> runChronicleAutomation({
     if (kcCookieHeader.isNotEmpty) 'Cookie': kcCookieHeader,
   };
 
+  final subGameId =
+      helper.cGameId.isNotEmpty ? helper.cGameId : kChronicleSubGameId;
+
   Future<Map<String, dynamic>> nativePost(
     String subPath, [
     Map<String, String> extra = const {},
@@ -218,8 +243,9 @@ Future<StepExecutionResult> runChronicleAutomation({
       'userId': userId,
       'token': token,
       'cGameId': kChronicleGameId,
-      'cCurrentGameId': kChronicleGameId,
+      'cCurrentGameId': subGameId,
       'gameId': kChronicleGameId,
+      'cLoginType': '1',
       'cSystem': 'android',
       'cClientVersionCode': kChronicleVersionCode,
       'cClientVersionName': kChronicleVersionName,
@@ -289,10 +315,8 @@ Future<StepExecutionResult> runChronicleAutomation({
 
   Map<String, String> buildBaseFo() => {
         ...buildPeakFo(),
-        'cGameId':
-            helper.cGameId.isNotEmpty ? helper.cGameId : kChronicleSubGameId,
-        'cCurrentGameId':
-            helper.cGameId.isNotEmpty ? helper.cGameId : kChronicleSubGameId,
+        'cGameId': subGameId,
+        'cCurrentGameId': subGameId,
         'cSystem': 'android',
         'cClientVersionCode': kChronicleVersionCode,
         'cClientVersionName': kChronicleVersionName,
@@ -441,24 +465,56 @@ Future<StepExecutionResult> runChronicleAutomation({
         RunLogLevel.info,
         '编年行为[查看地区排行榜] => code=$code, ret=${rankRes['returnCode'] ?? rankRes['result'] ?? 'ok'}',
       );
-    } else if (RegExp(r'圈子').hasMatch(name)) {
-      final reco = await nativePost(
-        '/circle/getrecocirclelist',
-        {'page': '1', 'pageSize': '10'},
-      );
-      final data = reco['data'];
-      final list =
-          data is Map && data['list'] is List ? data['list'] as List : const [];
-      final first = list.isNotEmpty && list.first is Map
-          ? list.first as Map
-          : const {};
-      final cleId =
-          (first['cleId'] ?? first['circleId'] ?? first['id'] ?? '1').toString();
-      final detail = await nativePost('/circle/detail', {'cleId': cleId});
-      await nativePost('/circle/bevisit', {'cleId': cleId});
+    } else if (actionId == '045' || RegExp(r'圈子').hasMatch(name)) {
+      // 1. 模拟点击底部「发现」Tab (FindMainMomentFragment -> MomentFindRecyclerAdapter)
+      final reco = await nativePost('/circle/getrecocirclelist', {
+        'userId': userId,
+        'gameId': subGameId,
+        'dstType': '1',
+      });
+      var cleId = extractCircleIdFromPayload(reco);
+      if (cleId == null) {
+        final gameCircles = await nativePost('/circle/getgamecircle', {
+          'gameId': subGameId,
+          'timeStamp': '0',
+        });
+        cleId = extractCircleIdFromPayload(gameCircles);
+      }
+      // 4714 为 DNF 端游(10014)「互助问答」真实圈子 ID，避免回退到无效 ID 1
+      cleId ??= '4714';
+
+      await nativePost('/moment/hottopiclist', {
+        'gameId': kChronicleGameId,
+        'userId': userId,
+        'tagId': '4',
+        'fromIds': '',
+      });
+      if (sRoleId.isNotEmpty) {
+        await nativePost('/game/chatgroups', {
+          'roleId': sRoleId,
+          'gameId': subGameId,
+          'apiVersion': '2',
+        });
+      }
+
+      // 2. 模拟进入圈子详情页 (CircleFragment / CircleDetailMomentListPage: /circle/detail + /circle/momentlist)
+      final detail = await nativePost('/circle/detail', {
+        'gameId': subGameId,
+        'cleId': cleId,
+      });
+      final feedRes = await nativePost('/circle/momentlist', {
+        'gameId': subGameId,
+        'cleId': cleId,
+        'fromId': '0',
+        'fromIds': '',
+        'fromTime': '0',
+        'sortType': '0',
+        'apiVersion': '0',
+        'cornerVersion': 'v2',
+      });
       onSubLog?.call(
         RunLogLevel.info,
-        '编年行为[进入圈子详细页] => cleId=$cleId, ret=${detail['returnCode'] ?? detail['result'] ?? 'ok'}',
+        '编年行为[发现/进入圈子详细页] => gameId=$subGameId, cleId=$cleId, detailRet=${detail['returnCode'] ?? detail['result'] ?? 'ok'}, feedRet=${feedRes['returnCode'] ?? feedRes['result'] ?? 'ok'}',
       );
     } else if (RegExp(r'点赞|点个赞').hasMatch(name)) {
       final momentId = await fetchSampleMomentId();
@@ -517,9 +573,11 @@ Future<StepExecutionResult> runChronicleAutomation({
 
     if (actionId.isNotEmpty) {
       final rep = await yoyoPost('/dnf/actionreport', {'actionId': actionId});
+      final repCode = rep['returnCode'] ?? rep['result'] ?? 'ok';
+      final repMsg = (rep['returnMsg'] ?? rep['msg'] ?? '').toString().trim();
       onSubLog?.call(
         RunLogLevel.info,
-        '编年上报 actionreport【${name.isNotEmpty ? name : actionId}】(actionId=$actionId) => ${rep['returnMsg'] ?? rep['result'] ?? 'ok'}',
+        '编年上报 actionreport【${name.isNotEmpty ? name : actionId}】(actionId=$actionId) => ret=$repCode${repMsg.isNotEmpty ? ' ($repMsg)' : ''}',
       );
     }
   }
@@ -594,7 +652,22 @@ Future<StepExecutionResult> runChronicleAutomation({
       if (unfinished.isNotEmpty) {
         final refreshed = await yoyoPost('/dnf/getusertasklist');
         final refreshedList = extractTasks(refreshed);
-        if (refreshedList.isNotEmpty) tasks = refreshedList;
+        if (refreshedList.isNotEmpty) {
+          tasks = refreshedList;
+          for (final u in unfinished) {
+            final uId = (u['mActionId'] ?? '').toString();
+            final after = tasks.cast<Map<String, dynamic>?>().firstWhere(
+                  (t) => (t?['mActionId'] ?? '').toString() == uId,
+                  orElse: () => null,
+                );
+            if (after != null && _asInt(after['mStatus']) != 2) {
+              onSubLog?.call(
+                RunLogLevel.warn,
+                '编年任务【${after['name'] ?? uId}】(actionId=$uId, taskType=${after['taskType'] ?? ''}) 上报后状态仍为 mStatus=${after['mStatus']}，jumpUrl=${after['jumpUrl'] ?? ''}',
+              );
+            }
+          }
+        }
       }
     }
 

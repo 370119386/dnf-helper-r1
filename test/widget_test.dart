@@ -1,7 +1,11 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:dnf_helper/data/services/ams_engine.dart';
 import 'package:dnf_helper/data/services/auth_service.dart';
 import 'package:dnf_helper/data/services/chronicle_engine.dart';
 import 'package:dnf_helper/data/services/cookie_jar_store.dart';
+import 'package:dnf_helper/data/services/direct_http_client.dart';
 import 'package:dnf_helper/data/services/gtk_utils.dart';
 import 'package:dnf_helper/data/services/request_analyzer.dart';
 import 'package:dnf_helper/data/services/response_parser.dart';
@@ -97,6 +101,129 @@ void main() {
         '1000000002',
       );
       expect(extractUniqueRoleIdFromPayload(payload), '1000000001');
+    });
+
+    test('extractCircleIdFromPayload handles top-level array and nested list', () {
+      expect(
+        extractCircleIdFromPayload({
+          'returnCode': 0,
+          'data': [
+            {'cleId': '4714', 'gameId': '10014', 'name': '互助问答'},
+          ],
+        }),
+        '4714',
+      );
+      expect(
+        extractCircleIdFromPayload({
+          'data': {
+            'list': [
+              {'cirId': 4716},
+            ],
+          },
+        }),
+        '4716',
+      );
+      expect(
+        extractCircleIdFromPayload({
+          'data': [
+            {'cleId': '0'},
+          ],
+        }),
+        isNull,
+      );
+    });
+
+    test('runChronicleAutomation sends official discover and circle detail calls for 045', () async {
+      final calls = <({String url, Map<String, String> params})>[];
+      var taskQueryCount = 0;
+
+      Future<HttpResponseData> mockFetcher(
+        String url, {
+        required String method,
+        required Map<String, String> headers,
+        String? body,
+        bool followRedirects = true,
+      }) async {
+        final params = body != null ? Uri.splitQueryString(body) : <String, String>{};
+        calls.add((url: url, params: params));
+
+        Map<String, dynamic> resp;
+        if (url.endsWith('/dnf/getusertasklist')) {
+          taskQueryCount++;
+          resp = {
+            'returnCode': 0,
+            'data': {
+              'taskList': [
+                {
+                  'mActionId': '045',
+                  'name': '进入圈子详细页',
+                  'mStatus': taskQueryCount == 1 ? 0 : 2,
+                  'mExp': 5,
+                },
+              ],
+            },
+          };
+        } else if (url.endsWith('/circle/getrecocirclelist')) {
+          resp = {
+            'returnCode': 0,
+            'data': [
+              {'cleId': '4714', 'gameId': '10014', 'name': '互助问答'},
+            ],
+          };
+        } else {
+          resp = {'returnCode': 0, 'result': 0, 'returnMsg': ''};
+        }
+        return HttpResponseData(
+          statusCode: 200,
+          headers: const {},
+          bytes: Uint8List.fromList(utf8.encode(jsonEncode(resp))),
+        );
+      }
+
+      final result = await runChronicleAutomation(
+        account: const AccountProfile(
+          uin: '123456',
+          areaId: '59',
+          roleId: '16017032',
+          helperAuth: DnfHelperCredentials(
+            userId: '372928448',
+            token: 'tok',
+            uin: '123456',
+            uniqueRoleId: '1000000001',
+          ),
+        ),
+        activityId: 'chronicle',
+        activityName: '编年有礼 4.0',
+        stepId: 's1',
+        stepName: '全自动',
+        config: const ChronicleStepConfig(
+          reportBehaviors: true,
+          claimTasks: true,
+          claimSign: false,
+          claimLevelRewards: false,
+        ),
+        fetcher: mockFetcher,
+        sleep: (_) async {},
+      );
+
+      expect(result.outcome, StepOutcome.success);
+      final recoCall = calls.firstWhere((c) => c.url.endsWith('/circle/getrecocirclelist'));
+      expect(recoCall.params['gameId'], '10014');
+      expect(recoCall.params['cCurrentGameId'], '10014');
+      expect(recoCall.params['dstType'], '1');
+
+      final detailCall = calls.firstWhere((c) => c.url.endsWith('/circle/detail'));
+      expect(detailCall.params['gameId'], '10014');
+      expect(detailCall.params['cleId'], '4714');
+
+      final feedCall = calls.firstWhere((c) => c.url.endsWith('/circle/momentlist'));
+      expect(feedCall.params['gameId'], '10014');
+      expect(feedCall.params['cleId'], '4714');
+
+      expect(calls.any((c) => c.url.endsWith('/moment/hottopiclist')), isTrue);
+      expect(calls.any((c) => c.url.endsWith('/circle/bevisit')), isFalse);
+      expect(calls.any((c) => c.url.endsWith('/dnf/actionreport')), isTrue);
+      expect(calls.any((c) => c.url.endsWith('/dnf/doactionincrexp')), isTrue);
     });
   });
 
