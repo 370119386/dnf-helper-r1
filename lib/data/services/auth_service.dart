@@ -26,6 +26,10 @@ const String kAndroidWebViewUa =
     'Mozilla/5.0 (Linux; Android 13; 23113RKC6C Build/TKQ1.220829.002; wv) '
     'AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/134.0.0.0 Mobile Safari/537.36';
 
+const String kAndroidMobileChromeUa =
+    'Mozilla/5.0 (Linux; Android 13; 23113RKC6C) '
+    'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36';
+
 const String kDesktopChromeUa =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
     '(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
@@ -46,31 +50,36 @@ String computeOpenSdkSign(String timeSec) {
   return md5.convert(utf8.encode(payload)).toString().toLowerCase();
 }
 
-/// Build signed DNF Assistant OpenSDK OAuth QR login URL.
-String buildDnfHelperOAuthUrl([int? nowMs]) {
+/// Build signed DNF Assistant OpenSDK OAuth login URL.
+/// Set [forceQr] to `true` for desktop QR scanning, or `false` on Android to
+/// show mobile quick-login / password authorization instead of forcing a QR code.
+String buildDnfHelperOAuthUrl([int? nowMs, bool forceQr = true]) {
   final timeSec =
       ((nowMs ?? DateTime.now().millisecondsSinceEpoch) ~/ 1000).toString();
   final sign = computeOpenSdkSign(timeSec);
-  final uri = Uri.https('openmobile.qq.com', '/oauth2.0/m_authorize', {
+  final params = <String, String>{
     'response_type': 'token',
     'client_id': kDnfHelperAppId,
     'redirect_uri': 'auth://tauth.qq.com/',
     'scope': 'all',
     'display': 'mobile',
-    'pf': 'openmobile_android',
-    'sdkp': 'a',
-    'sdkv': '3.5.14.lite',
+    if (forceQr) ...{
+      'pf': 'openmobile_android',
+      'sdkp': 'a',
+      'sdkv': '3.5.14.lite',
+      'style': 'qr',
+    },
     'status_os': '13',
     'status_machine': '23113RKC6C',
     'status_version': '33',
     'cancel_display': '1',
     'switch': '1',
     'compat_v': '1',
-    'style': 'qr',
     'show_download_ui': 'false',
     'sign': sign,
     'time': timeSec,
-  });
+  };
+  final uri = Uri.https('openmobile.qq.com', '/oauth2.0/m_authorize', params);
   return uri.toString();
 }
 

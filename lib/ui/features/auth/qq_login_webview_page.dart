@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../data/services/auth_service.dart';
 import '../../app_controller.dart';
@@ -9,12 +11,14 @@ import '../../core/theme/app_theme.dart';
 import '../../core/webview_cookie_sync.dart';
 
 enum LoginFlowMode {
-  /// QQ 一码双登（扫一次同时登录 DNF 官网 + DNF 助手）
+  /// QQ 一码双登（扫一次/一次授权同时登录 DNF 官网 + DNF 助手）
   dualQr,
 
   /// 官网 QQ 互联登录 / 子域（道聚城、心悦等）Cookie 同步
   webPortal,
 }
+
+const _kQqAppSchemes = ['wtloginmqq://', 'mqq://', 'mqqapi://', 'tim://'];
 
 class QqLoginWebViewPage extends StatefulWidget {
   const QqLoginWebViewPage({
@@ -59,15 +63,20 @@ class _QqLoginWebViewPageState extends State<QqLoginWebViewPage> {
   double _progress = 0;
   bool _exchanging = false;
   bool _qrModalTriggered = false;
+  late bool _useQrMode;
   String _statusTip = '';
-  late final String _initialUrl;
+  late String _initialUrl;
+
+  bool get _isAndroid => defaultTargetPlatform == TargetPlatform.android;
 
   @override
   void initState() {
     super.initState();
+    // Android 默认进入手机快捷/账密授权页（可拉起手Q或直接输入）；桌面端默认扫码
+    _useQrMode = !_isAndroid;
     if (widget.mode == LoginFlowMode.dualQr) {
-      _initialUrl = buildDnfHelperOAuthUrl();
-      _statusTip = '请使用手机 QQ 扫码确认（手机端也可切换账号密码/快捷授权）';
+      _initialUrl = buildDnfHelperOAuthUrl(null, _useQrMode);
+      _statusTip = _dualModeTip();
     } else {
       _initialUrl = (widget.customUrl?.trim().isNotEmpty ?? false)
           ? widget.customUrl!.trim()
@@ -77,11 +86,61 @@ class _QqLoginWebViewPageState extends State<QqLoginWebViewPage> {
     _prepareWebViewCookies();
   }
 
+  String _dualModeTip() {
+    if (_useQrMode) {
+      return '请使用手机 QQ 扫码确认（右上角可随时切换账号密码/快捷登录）';
+    }
+    return '可直接拉起本机手机 QQ 快捷登录或输入账号密码（右上角可切二维码）';
+  }
+
+  Future<void> _toggleQrMode() async {
+    if (widget.mode != LoginFlowMode.dualQr || _exchanging) return;
+    final nextQr = !_useQrMode;
+    final nextUrl = buildDnfHelperOAuthUrl(null, nextQr);
+    setState(() {
+      _useQrMode = nextQr;
+      _initialUrl = nextUrl;
+      _statusTip = _dualModeTip();
+    });
+    await _webController?.setSettings(
+      settings: InAppWebViewSettings(
+        userAgent: nextQr ? kAndroidWebViewUa : kAndroidMobileChromeUa,
+      ),
+    );
+    await _webController?.loadUrl(
+      urlRequest: URLRequest(url: WebUri(nextUrl)),
+    );
+  }
+
   Future<void> _prepareWebViewCookies() async {
     if (widget.mode == LoginFlowMode.webPortal) {
       await pushJarCookiesToWebView(
         widget.controller.cookieJar,
         targetUrl: _initialUrl,
+      );
+    }
+  }
+
+  Future<void> _tryLaunchExternalQqApp(String rawUrl) async {
+    try {
+      final uri = Uri.parse(rawUrl);
+      final launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('未检测到手机 QQ，请直接使用当前页的账号密码登录或切换二维码'),
+          ),
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('无法拉起手机 QQ，请使用账号密码登录或切换二维码'),
+        ),
       );
     }
   }
@@ -149,7 +208,7 @@ class _QqLoginWebViewPageState extends State<QqLoginWebViewPage> {
     final c = context.colors;
     final pageTitle = widget.title ??
         (widget.mode == LoginFlowMode.dualQr
-            ? 'QQ 一码双登（官网 + 助手）'
+            ? 'QQ 双端授权登录'
             : '官网 QQ 互联登录');
 
     return Scaffold(
@@ -160,6 +219,20 @@ class _QqLoginWebViewPageState extends State<QqLoginWebViewPage> {
           onPressed: () => Navigator.of(context).pop(),
         ),
         actions: [
+          if (widget.mode == LoginFlowMode.dualQr)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: TextButton.icon(
+                onPressed: _exchanging ? null : _toggleQrMode,
+                icon: Icon(
+                  _useQrMode
+                      ? Icons.password_rounded
+                      : Icons.qr_code_2_rounded,
+                  size: 17,
+                ),
+                label: Text(_useQrMode ? '切账密/快捷' : '切二维码'),
+              ),
+            ),
           IconButton(
             tooltip: '刷新页面',
             icon: const Icon(Icons.refresh_rounded, size: 20),
@@ -182,7 +255,7 @@ class _QqLoginWebViewPageState extends State<QqLoginWebViewPage> {
             LinearProgressIndicator(
               value: _progress,
               minHeight: 2.5,
-              color: c.gold,
+              color: c.accent,
               backgroundColor: c.border,
             ),
           Container(
@@ -199,7 +272,7 @@ class _QqLoginWebViewPageState extends State<QqLoginWebViewPage> {
                       ? Icons.sync_rounded
                       : Icons.verified_user_outlined,
                   size: 16,
-                  color: c.gold,
+                  color: c.accent,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -222,7 +295,9 @@ class _QqLoginWebViewPageState extends State<QqLoginWebViewPage> {
                     useShouldOverrideUrlLoading: true,
                     thirdPartyCookiesEnabled: true,
                     userAgent: widget.mode == LoginFlowMode.dualQr
-                        ? kAndroidWebViewUa
+                        ? (_useQrMode
+                            ? kAndroidWebViewUa
+                            : kAndroidMobileChromeUa)
                         : kDesktopChromeUa,
                   ),
                   onWebViewCreated: (ctrl) {
@@ -241,6 +316,11 @@ class _QqLoginWebViewPageState extends State<QqLoginWebViewPage> {
                         RegExp(r'^auth://tauth\.qq\.com', caseSensitive: false)
                             .hasMatch(target)) {
                       unawaited(_handleDualOAuthCallback(target));
+                      return NavigationActionPolicy.CANCEL;
+                    }
+                    final lower = target.toLowerCase();
+                    if (_kQqAppSchemes.any(lower.startsWith)) {
+                      unawaited(_tryLaunchExternalQqApp(target));
                       return NavigationActionPolicy.CANCEL;
                     }
                     return NavigationActionPolicy.ALLOW;
@@ -295,13 +375,12 @@ class _QqLoginWebViewPageState extends State<QqLoginWebViewPage> {
                         ),
                         decoration: BoxDecoration(
                           color: c.surface,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: c.border),
+                          borderRadius: BorderRadius.circular(20),
                         ),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            CircularProgressIndicator(color: c.gold),
+                            CircularProgressIndicator(color: c.accent),
                             const SizedBox(height: 14),
                             Text(
                               _statusTip,
