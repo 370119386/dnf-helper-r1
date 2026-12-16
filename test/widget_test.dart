@@ -1,9 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dnf_helper/data/services/ams_engine.dart';
 import 'package:dnf_helper/data/services/auth_service.dart';
 import 'package:dnf_helper/data/services/chronicle_engine.dart';
+import 'package:dnf_helper/data/services/cloud_sync_service.dart';
+import 'package:dnf_helper/data/services/config_store.dart';
 import 'package:dnf_helper/data/services/cookie_jar_store.dart';
 import 'package:dnf_helper/data/services/direct_http_client.dart';
 import 'package:dnf_helper/data/services/gtk_utils.dart';
@@ -341,6 +344,93 @@ void main() {
       expect(req.body, contains('iChartId=123'));
       expect(req.body, contains('needGopenid=1'));
       expect(req.body, contains('g_tk=2090756197'));
+    });
+  });
+
+  group('cloud hosting & server activities fallback', () {
+    test('AppSettings serializes and falls back cleanly for legacy JSON', () {
+      final legacy = AppSettings.fromJson(const {'themeMode': 'dark'});
+      expect(legacy.themeMode, 'dark');
+      expect(legacy.cloudServerUrl, 'https://sun.timeeternal.cn/dnf');
+      expect(legacy.cloudApiKey, '');
+      expect(legacy.cloudIyuuToken, '');
+      expect(legacy.cloudHosted, isFalse);
+
+      final next = legacy.copyWith(
+        cloudServerUrl: 'https://example.com/dnf',
+        cloudApiKey: 'dnf_secret',
+        cloudIyuuToken: 'IYUU_TEST_TOKEN',
+        cloudHosted: true,
+      );
+      final decoded = AppSettings.fromJson(next.toJson());
+      expect(decoded.cloudServerUrl, 'https://example.com/dnf');
+      expect(decoded.cloudApiKey, 'dnf_secret');
+      expect(decoded.cloudIyuuToken, 'IYUU_TEST_TOKEN');
+      expect(decoded.cloudHosted, isTrue);
+    });
+
+    test('CookieJarStore.exportCookiesJson exports valid cookies', () {
+      final jar = CookieJarStore();
+      jar.setCookie(
+        const StoredCookie(
+          name: 'p_skey',
+          value: 'val1',
+          domain: '.qq.com',
+        ),
+      );
+      final exported = jar.exportCookiesJson();
+      expect(exported.length, 1);
+      expect(exported.first['name'], 'p_skey');
+      expect(exported.first['value'], 'val1');
+    });
+
+    test('ConfigStore.applyCloudActivities preserves enabled toggles and captured activities', () async {
+      final dir = await Directory.systemTemp.createTemp('dnf_cfg_test_');
+      try {
+        final store = ConfigStore(filePath: '${dir.path}/data.json');
+        await store.init();
+        await store.upsertActivity(
+          const ActivityConfig(
+            id: 'captured-custom1',
+            name: '本地采集活动',
+            url: 'https://dnf.qq.com/',
+            enabled: true,
+            createdAt: '2026-01-01',
+            updatedAt: '2026-01-01',
+            steps: [],
+          ),
+        );
+        await store.applyCloudActivities(const [
+          ActivityConfig(
+            id: 'cloud-a',
+            name: '云端活动 A',
+            url: 'https://dnf.qq.com/',
+            enabled: true,
+            createdAt: '2026-01-01',
+            updatedAt: '2026-01-01',
+            steps: [],
+          ),
+        ]);
+        await store.toggleActivity('cloud-a', false);
+        await store.applyCloudActivities(const [
+          ActivityConfig(
+            id: 'cloud-a',
+            name: '云端活动 A（已更新）',
+            url: 'https://dnf.qq.com/',
+            enabled: true,
+            createdAt: '2026-01-01',
+            updatedAt: '2026-01-02',
+            steps: [],
+          ),
+        ]);
+
+        final acts = store.getActivities();
+        expect(acts.any((a) => a.id == 'cloud-a' && !a.enabled && a.name.contains('已更新')), isTrue);
+        expect(acts.any((a) => a.id == 'captured-custom1'), isTrue);
+        expect(CloudSyncService.normalizeServerBaseUrl(' https://sun.timeeternal.cn/dnf/// '), 'https://sun.timeeternal.cn/dnf');
+      } finally {
+        await dir.delete(recursive: true);
+      }
     });
   });
 }

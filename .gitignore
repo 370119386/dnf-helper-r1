@@ -41,3 +41,10 @@ android/gradlew.bat
 
 # Windows ephemeral
 windows/flutter/ephemeral/
+
+# Cloud server runtime data & Python caches
+cloud/data/
+cloud/.venv/
+**/__pycache__/
+*.pyo
+.pytest_cache/

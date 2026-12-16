@@ -195,6 +195,10 @@ class AppSettings {
     this.defaultMaxRetries = 2,
     this.stopOnAuthExpired = true,
     this.themeMode = 'light',
+    this.cloudServerUrl = 'https://sun.timeeternal.cn/dnf',
+    this.cloudApiKey = '',
+    this.cloudIyuuToken = '',
+    this.cloudHosted = false,
   });
 
   final int minDelayMs;
@@ -202,6 +206,10 @@ class AppSettings {
   final int defaultMaxRetries;
   final bool stopOnAuthExpired;
   final String themeMode; // 'dark' | 'light' | 'system'
+  final String cloudServerUrl;
+  final String cloudApiKey;
+  final String cloudIyuuToken;
+  final bool cloudHosted;
 
   AppSettings copyWith({
     int? minDelayMs,
@@ -209,6 +217,10 @@ class AppSettings {
     int? defaultMaxRetries,
     bool? stopOnAuthExpired,
     String? themeMode,
+    String? cloudServerUrl,
+    String? cloudApiKey,
+    String? cloudIyuuToken,
+    bool? cloudHosted,
   }) {
     return AppSettings(
       minDelayMs: minDelayMs ?? this.minDelayMs,
@@ -216,6 +228,10 @@ class AppSettings {
       defaultMaxRetries: defaultMaxRetries ?? this.defaultMaxRetries,
       stopOnAuthExpired: stopOnAuthExpired ?? this.stopOnAuthExpired,
       themeMode: themeMode ?? this.themeMode,
+      cloudServerUrl: cloudServerUrl ?? this.cloudServerUrl,
+      cloudApiKey: cloudApiKey ?? this.cloudApiKey,
+      cloudIyuuToken: cloudIyuuToken ?? this.cloudIyuuToken,
+      cloudHosted: cloudHosted ?? this.cloudHosted,
     );
   }
 
@@ -225,6 +241,10 @@ class AppSettings {
         'defaultMaxRetries': defaultMaxRetries,
         'stopOnAuthExpired': stopOnAuthExpired,
         'themeMode': themeMode,
+        'cloudServerUrl': cloudServerUrl,
+        'cloudApiKey': cloudApiKey,
+        'cloudIyuuToken': cloudIyuuToken,
+        'cloudHosted': cloudHosted,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
@@ -239,6 +259,12 @@ class AppSettings {
             : 2,
         stopOnAuthExpired: json['stopOnAuthExpired'] != false,
         themeMode: (json['themeMode'] ?? 'light').toString(),
+        cloudServerUrl: (json['cloudServerUrl'] ?? 'https://sun.timeeternal.cn/dnf')
+            .toString()
+            .trim(),
+        cloudApiKey: (json['cloudApiKey'] ?? '').toString(),
+        cloudIyuuToken: (json['cloudIyuuToken'] ?? '').toString(),
+        cloudHosted: json['cloudHosted'] == true,
       );
 }
 

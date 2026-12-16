@@ -1,0 +1,226 @@
+"""Unit tests for DNF Helper Cloud Engine & FastAPI endpoints."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from engine import (  # noqa: E402
+    CookieJar,
+    build_step_request,
+    compute_gtk,
+    extract_circle_id_from_payload,
+    extract_unique_role_id_from_payload,
+    normalize_uin,
+    parse_dnf_role_result,
+    parse_tencent_api_response,
+    sign_chronicle_request,
+)
+from iyuu import group_reports_by_iyuu_token, parse_iyuu_tokens  # noqa: E402
+
+try:
+    from fastapi.testclient import TestClient  # noqa: E402
+    from app import create_app  # noqa: E402
+
+    HAS_FASTAPI = True
+except ImportError:
+    HAS_FASTAPI = False
+
+
+class EngineUnitTests(unittest.TestCase):
+    def test_compute_gtk(self) -> None:
+        self.assertEqual(compute_gtk("test"), 2090756197)
+        self.assertGreater(compute_gtk("@abc123456"), 0)
+
+    def test_normalize_uin(self) -> None:
+        self.assertEqual(normalize_uin("o0012345678"), "12345678")
+        self.assertEqual(normalize_uin("O123456"), "123456")
+        self.assertIsNone(normalize_uin("invalid"))
+
+    def test_sign_chronicle_request_deterministic(self) -> None:
+        s1 = sign_chronicle_request("POST", "/yoyo/dnf/getusertasklist", {"b": "2", "a": "1"})
+        s2 = sign_chronicle_request("post", "/yoyo/dnf/getusertasklist", {"a": "1", "b": "2"})
+        self.assertEqual(s1, s2)
+        self.assertTrue(len(s1) > 10)
+
+    def test_extract_circle_and_unique_role(self) -> None:
+        self.assertEqual(
+            extract_circle_id_from_payload(
+                {"returnCode": 0, "data": [{"cleId": "4714", "gameId": "10014"}]}
+            ),
+            "4714",
+        )
+        self.assertEqual(
+            extract_circle_id_from_payload({"data": {"list": [{"cirId": 4716}]}}),
+            "4716",
+        )
+        self.assertIsNone(
+            extract_circle_id_from_payload({"data": [{"cleId": "0"}]})
+        )
+        payload = {
+            "data": [
+                {"roleId": "11111111", "uniqueRoleId": "1000000001", "isMainRole": 1},
+                {"roleId": "22222222", "uniqueRoleId": "1000000002", "isMainRole": 0},
+            ]
+        }
+        self.assertEqual(
+            extract_unique_role_id_from_payload(payload, target_role_id="22222222"),
+            "1000000002",
+        )
+        self.assertEqual(extract_unique_role_id_from_payload(payload), "1000000001")
+
+    def test_parse_tencent_api_response(self) -> None:
+        raw_ok = 'cb({"flowRet":{"iRet":"0","sMsg":"ok"},"modRet":{"iRet":"0","sMsg":"领取成功","sPackageName":"黑钻7天"}});'
+        parsed_ok = parse_tencent_api_response(raw_ok, 200)
+        self.assertEqual(parsed_ok.outcome, "success")
+        self.assertIn("黑钻7天", parsed_ok.rewards)
+
+        raw_ceiba = '{"ret":0,"data":"{\\"ret\\":0,\\"msg\\":\\"今日已领取过该礼包\\"}"}'
+        self.assertEqual(parse_tencent_api_response(raw_ceiba, 200).outcome, "already_claimed")
+
+        raw_gtk = '{"ret":-3,"msg":"no g_tk"}'
+        self.assertEqual(parse_tencent_api_response(raw_gtk, 200).outcome, "auth_expired")
+
+        raw_game = '{"ret":-1,"sMsg":"您今日尚未登录游戏，无法领取"}'
+        self.assertEqual(parse_tencent_api_response(raw_game, 200).outcome, "not_qualified")
+
+    def test_parse_dnf_role_result(self) -> None:
+        sample = "var cb={retCode:0,msg:'ok',data:'result=0&msg=1|12345678 %E5%89%91%E9%AD%82 0 110|',checkparam:'cp1',md5str:'md1'};"
+        res = parse_dnf_role_result(sample, "1")
+        self.assertTrue(res["ok"])
+        self.assertEqual(len(res["roles"]), 1)
+        self.assertEqual(res["roles"][0]["roleId"], "12345678")
+        self.assertEqual(res["roles"][0]["roleName"], "剑魂")
+        self.assertEqual(res["checkparam"], "cp1")
+        self.assertEqual(res["md5str"], "md1")
+
+    def test_cookie_jar_and_build_step(self) -> None:
+        jar = CookieJar(
+            [
+                {"name": "p_skey", "value": "test", "domain": ".qq.com"},
+                {"name": "openid", "value": "OID123", "domain": ".dnf.qq.com"},
+                {"name": "access_token", "value": "TOK123", "domain": ".dnf.qq.com"},
+            ]
+        )
+        req = build_step_request(
+            account={"areaId": "1", "roleId": "100"},
+            activity={"id": "a1", "name": "Act", "url": "https://dnf.qq.com/cp/test/"},
+            step={
+                "id": "s1",
+                "name": "Claim",
+                "kind": "ide",
+                "ide": {"iChartId": "123", "sIdeToken": "abc"},
+            },
+            cookie_jar=jar,
+        )
+        self.assertEqual(req["method"], "POST")
+        self.assertIn("iChartId=123", req["body"])
+        self.assertIn("needGopenid=1", req["body"])
+        self.assertIn("g_tk=2090756197", req["body"])
+
+    def test_group_reports_by_iyuu_token(self) -> None:
+        self.assertEqual(parse_iyuu_tokens(" TOK_A , TOK_B;TOK_A\nTOK_C "), ["TOK_A", "TOK_B", "TOK_C"])
+        groups = group_reports_by_iyuu_token(
+            [
+                ({"uin": "111", "iyuuToken": "TOK_A"}, {"uin": "111"}),
+                ({"uin": "222", "iyuuToken": "TOK_A"}, {"uin": "222"}),
+                ({"uin": "333", "iyuuToken": "TOK_B, TOK_C"}, {"uin": "333"}),
+                ({"uin": "444", "iyuuToken": ""}, {"uin": "444"}),
+            ],
+            default_token="TOK_DEFAULT",
+        )
+        self.assertEqual([r["uin"] for r in groups["TOK_A"]], ["111", "222"])
+        self.assertEqual([r["uin"] for r in groups["TOK_B"]], ["333"])
+        self.assertEqual([r["uin"] for r in groups["TOK_C"]], ["333"])
+        self.assertNotIn("TOK_DEFAULT", groups)
+        self.assertEqual(sum(len(v) for v in groups.values()), 4)
+
+
+@unittest.skipUnless(HAS_FASTAPI, "fastapi not installed in host python")
+class ApiEndpointTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.prev_key = os.environ.get("DNF_API_KEY")
+        os.environ["DNF_API_KEY"] = "test_api_key_123456"
+        self.app = create_app(data_dir=self._tmp.name)
+
+    def tearDown(self) -> None:
+        if self.prev_key is None:
+            os.environ.pop("DNF_API_KEY", None)
+        else:
+            os.environ["DNF_API_KEY"] = self.prev_key
+        self._tmp.cleanup()
+
+    def test_cloud_api_flow(self) -> None:
+        headers = {"X-API-Key": "test_api_key_123456"}
+        with TestClient(self.app) as client:
+            r_health = client.get("/api/health")
+            self.assertEqual(r_health.status_code, 200)
+            self.assertTrue(r_health.json()["ok"])
+
+            r_act = client.get("/api/activities")
+            self.assertEqual(r_act.status_code, 200)
+            self.assertGreaterEqual(len(r_act.json()["activities"]), 1)
+
+            r_unauth = client.get("/api/status")
+            self.assertEqual(r_unauth.status_code, 401)
+
+            r_sync = client.post(
+                "/api/hosting/sync",
+                headers=headers,
+                json={
+                    "account": {
+                        "uin": "123456789",
+                        "nickname": "Tester",
+                        "areaId": "1",
+                        "areaName": "广东一区",
+                        "roleId": "8888",
+                        "roleName": "红眼",
+                        "helperAuth": {"userId": "u1", "token": "secret_token"},
+                    },
+                    "iyuuToken": "IYUU_FAKE_UNIT_TEST_TOKEN_123456",
+                    "cookies": [
+                        {"name": "p_skey", "value": "secret_skey", "domain": ".qq.com"}
+                    ],
+                },
+            )
+            self.assertEqual(r_sync.status_code, 200)
+            self.assertEqual(r_sync.json()["uin"], "123456789")
+
+            r_accounts = client.get("/api/accounts", headers=headers)
+            self.assertEqual(r_accounts.status_code, 200)
+            acc = r_accounts.json()["accounts"][0]
+            self.assertNotIn("cookies", acc)
+            self.assertNotIn("iyuuToken", acc)
+            self.assertTrue(acc["hasHelperAuth"])
+            self.assertTrue(acc["hasIyuuToken"])
+            self.assertIn("...", acc["iyuuTokenMasked"])
+
+            r_set = client.put(
+                "/api/settings",
+                headers=headers,
+                json={"scheduleEnabled": True, "scheduleTimes": ["12:00", "20:30"]},
+            )
+            self.assertEqual(r_set.status_code, 200)
+            self.assertEqual(r_set.json()["scheduleTimes"], ["12:00", "20:30"])
+
+            r_put_act = client.put(
+                "/api/activities",
+                headers=headers,
+                json=[{"id": "custom-1", "name": "Custom", "steps": []}],
+            )
+            self.assertEqual(r_put_act.status_code, 200)
+            self.assertEqual(len(client.get("/api/activities").json()["activities"]), 1)
+
+            r_reset = client.post("/api/activities/reset", headers=headers)
+            self.assertEqual(r_reset.status_code, 200)
+            self.assertGreater(len(client.get("/api/activities").json()["activities"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

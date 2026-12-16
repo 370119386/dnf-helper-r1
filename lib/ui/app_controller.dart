@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import '../data/services/activity_runner.dart';
 import '../data/services/auth_service.dart';
+import '../data/services/cloud_sync_service.dart';
 import '../data/services/config_store.dart';
 import '../data/services/cookie_jar_store.dart';
 import '../data/services/direct_http_client.dart';
@@ -27,6 +28,7 @@ class AppController extends ChangeNotifier {
   late final FileLogger logger;
   late final AuthService authService;
   late final DnfGameDataService gameDataService;
+  late final CloudSyncService cloudSyncService;
 
   bool _initialized = false;
   bool get initialized => _initialized;
@@ -46,7 +48,9 @@ class AppController extends ChangeNotifier {
   RunSummary? latestSummary;
   CancelToken? _cancelToken;
 
-  // Sniffer state
+  // Cloud hosting state
+  bool cloudHostingBusy = false;
+  String? cloudStatusMessage;
   final List<CapturedRequest> capturedRequests = [];
 
   // Server & role selection state
@@ -91,6 +95,7 @@ class AppController extends ChangeNotifier {
       httpClient: httpClient,
       cookieJar: cookieJar,
     );
+    cloudSyncService = CloudSyncService();
 
     activities = configStore.getActivities();
     settings = configStore.getSettings();
@@ -102,9 +107,199 @@ class AppController extends ChangeNotifier {
     _initialized = true;
     notifyListeners();
 
-    // Non-blocking background checks
+    // Non-blocking background checks & automatic server activity distribution
+    _refreshActivitiesFromServerSilently();
     await refreshAuth();
     await loadServers();
+  }
+
+  Future<void> _refreshActivitiesFromServerSilently() async {
+    final url = settings.cloudServerUrl.trim();
+    if (url.isEmpty) return;
+    final res = await cloudSyncService.fetchCloudActivities(
+      url,
+      apiKey: settings.cloudApiKey,
+    );
+    if (res.ok && res.activities.isNotEmpty) {
+      activities = await configStore.applyCloudActivities(res.activities);
+      notifyListeners();
+    }
+  }
+
+  // ---- Cloud Hosting ----
+
+  Future<({bool ok, String message})> saveCloudServerConfig({
+    required String serverUrl,
+    required String apiKey,
+    required String iyuuToken,
+  }) async {
+    final cleanUrl = CloudSyncService.normalizeServerBaseUrl(serverUrl);
+    final cleanKey = apiKey.trim();
+    final cleanIyuu = iyuuToken.trim();
+    if (cleanUrl.isEmpty || cleanKey.isEmpty) {
+      return (ok: false, message: '服务器地址与 API Key 均为必填项');
+    }
+
+    await updateSettings(
+      settings.copyWith(
+        cloudServerUrl: cleanUrl,
+        cloudApiKey: cleanKey,
+        cloudIyuuToken: cleanIyuu,
+      ),
+    );
+
+    final actRes = await cloudSyncService.fetchCloudActivities(
+      cleanUrl,
+      apiKey: cleanKey,
+    );
+    if (actRes.ok && actRes.activities.isNotEmpty) {
+      activities = await configStore.applyCloudActivities(actRes.activities);
+      cloudStatusMessage = '服务器设置已保存，并已拉取最新 ${actRes.activities.length} 项活动规则';
+      notifyListeners();
+      return (ok: true, message: cloudStatusMessage!);
+    }
+
+    cloudStatusMessage = '服务器设置已保存（活动规则暂用本地缓存）';
+    notifyListeners();
+    return (ok: true, message: cloudStatusMessage!);
+  }
+
+  Future<({bool ok, String message})> startCloudHosting({
+    String? serverUrl,
+    String? apiKey,
+    String? iyuuToken,
+  }) async {
+    final cleanUrl = CloudSyncService.normalizeServerBaseUrl(
+      serverUrl ?? settings.cloudServerUrl,
+    );
+    final cleanKey = (apiKey ?? settings.cloudApiKey).trim();
+    final cleanIyuu = (iyuuToken ?? settings.cloudIyuuToken).trim();
+    if (cleanUrl.isEmpty || cleanKey.isEmpty) {
+      const msg = '请先点击「设置服务器」填写服务器地址与 API Key';
+      cloudStatusMessage = msg;
+      notifyListeners();
+      return (ok: false, message: msg);
+    }
+
+    await updateSettings(
+      settings.copyWith(
+        cloudServerUrl: cleanUrl,
+        cloudApiKey: cleanKey,
+        cloudIyuuToken: cleanIyuu,
+      ),
+    );
+
+    final account = configStore.getAccount();
+    final cookies = cookieJar.exportCookiesJson();
+    final loggedIn = auth?.loggedIn == true || auth?.hasHelperAuth == true;
+    if (!loggedIn && cookies.isEmpty) {
+      const msg = '请先点击上方「QQ 一码双登」登录后再启动云端托管';
+      cloudStatusMessage = msg;
+      notifyListeners();
+      return (ok: false, message: msg);
+    }
+
+    cloudHostingBusy = true;
+    cloudStatusMessage = '正在上传凭据并启动云端定时托管...';
+    notifyListeners();
+    try {
+      final actRes = await cloudSyncService.fetchCloudActivities(
+        cleanUrl,
+        apiKey: cleanKey,
+      );
+      if (actRes.ok && actRes.activities.isNotEmpty) {
+        activities = await configStore.applyCloudActivities(actRes.activities);
+      }
+      final res = await cloudSyncService.syncHostingAccount(
+        serverUrl: cleanUrl,
+        apiKey: cleanKey,
+        account: account,
+        cookies: cookies,
+        iyuuToken: cleanIyuu,
+      );
+      if (res.ok) {
+        await updateSettings(settings.copyWith(cloudHosted: true));
+      }
+      cloudStatusMessage = res.message;
+      return (ok: res.ok, message: res.message);
+    } finally {
+      cloudHostingBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<({bool ok, String message})> stopCloudHosting({
+    String? serverUrl,
+    String? apiKey,
+  }) async {
+    final cleanUrl = CloudSyncService.normalizeServerBaseUrl(
+      serverUrl ?? settings.cloudServerUrl,
+    );
+    final cleanKey = (apiKey ?? settings.cloudApiKey).trim();
+    if (cleanUrl.isEmpty || cleanKey.isEmpty) {
+      return (ok: false, message: '请先点击「设置服务器」填写服务器地址与 API Key');
+    }
+    final account = configStore.getAccount();
+    final uin = (account.uin?.trim().isNotEmpty == true)
+        ? account.uin!.trim()
+        : (account.helperAuth?.uin?.trim() ?? '');
+    if (uin.isEmpty) {
+      await updateSettings(settings.copyWith(cloudHosted: false));
+      const msg = '当前未登录账号，已重置本地托管状态';
+      cloudStatusMessage = msg;
+      notifyListeners();
+      return (ok: false, message: msg);
+    }
+
+    cloudHostingBusy = true;
+    notifyListeners();
+    try {
+      final res = await cloudSyncService.cancelHostingAccount(
+        serverUrl: cleanUrl,
+        apiKey: cleanKey,
+        uin: uin,
+      );
+      if (res.ok) {
+        await updateSettings(settings.copyWith(cloudHosted: false));
+      }
+      cloudStatusMessage = res.message;
+      return res;
+    } finally {
+      cloudHostingBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<({bool ok, String message})> triggerCloudRun({
+    String? serverUrl,
+    String? apiKey,
+  }) async {
+    final cleanUrl = CloudSyncService.normalizeServerBaseUrl(
+      serverUrl ?? settings.cloudServerUrl,
+    );
+    final cleanKey = (apiKey ?? settings.cloudApiKey).trim();
+    if (cleanUrl.isEmpty || cleanKey.isEmpty) {
+      return (ok: false, message: '请先点击「设置服务器」填写服务器地址与 API Key');
+    }
+    final account = configStore.getAccount();
+    final uin = (account.uin?.trim().isNotEmpty == true)
+        ? account.uin!.trim()
+        : account.helperAuth?.uin?.trim();
+
+    cloudHostingBusy = true;
+    notifyListeners();
+    try {
+      final res = await cloudSyncService.triggerCloudRun(
+        serverUrl: cleanUrl,
+        apiKey: cleanKey,
+        uin: uin,
+      );
+      cloudStatusMessage = res.message;
+      return res;
+    } finally {
+      cloudHostingBusy = false;
+      notifyListeners();
+    }
   }
 
   Future<void> refreshAuth() async {
@@ -420,6 +615,7 @@ class AppController extends ChangeNotifier {
   void dispose() {
     if (_initialized) {
       httpClient.close();
+      cloudSyncService.close();
     }
     super.dispose();
   }

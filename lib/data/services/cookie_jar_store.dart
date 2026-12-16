@@ -111,6 +111,9 @@ class CookieJarStore {
   List<StoredCookie> getAllCookies() =>
       _cookies.values.where((c) => !c.isExpired).toList(growable: false);
 
+  List<Map<String, dynamic>> exportCookiesJson() =>
+      getAllCookies().map((c) => c.toJson()).toList(growable: false);
+
   void setCookie(StoredCookie cookie) {
     if (cookie.name.isEmpty || cookie.domain.isEmpty) return;
     if (cookie.value.isEmpty) {

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../domain/models/account_models.dart';
 import '../../app_controller.dart';
@@ -680,7 +681,11 @@ class _AccountPageState extends State<AccountPage> {
                       ),
                       const SizedBox(height: 16),
 
-                      // 3. Appearance & Settings Card
+                      // 3. Cloud Hosting Card
+                      _buildCloudHostingCard(c, ctrl, wide),
+                      const SizedBox(height: 16),
+
+                      // 4. Appearance & Settings Card
                       SoftCard(
                         radius: 20,
                         padding: EdgeInsets.all(wide ? 22 : 16),
@@ -927,6 +932,356 @@ class _AccountPageState extends State<AccountPage> {
           },
         );
       },
+    );
+  }
+
+  Future<void> _showCloudServerDialog(AppController ctrl) async {
+    final st = ctrl.settings;
+    final urlCtrl = TextEditingController(text: st.cloudServerUrl);
+    final keyCtrl = TextEditingController(text: st.cloudApiKey);
+    final iyuuCtrl = TextEditingController(text: st.cloudIyuuToken);
+    var obscureKey = true;
+    var obscureIyuu = true;
+    var busy = false;
+    String? errorMsg;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          return AlertDialog(
+            title: const Text('设置服务器'),
+            content: SizedBox(
+              width: 460,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '设置后将自动从该服务器拉取最新活动规则；填写 IYUU Token 后可接收微信战报（支持多账号合并推送，留空则不推送）。',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: context.colors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: urlCtrl,
+                    decoration: const InputDecoration(
+                      labelText: '服务器地址（必填）',
+                      hintText: 'https://sun.timeeternal.cn/dnf',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: keyCtrl,
+                    obscureText: obscureKey,
+                    decoration: InputDecoration(
+                      labelText: 'API Key（必填）',
+                      hintText: '输入托管服务端的 dnf_... 密钥',
+                      suffixIcon: IconButton(
+                        onPressed: () =>
+                            setDlgState(() => obscureKey = !obscureKey),
+                        icon: Icon(
+                          obscureKey
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          size: 18,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: iyuuCtrl,
+                    obscureText: obscureIyuu,
+                    decoration: InputDecoration(
+                      labelText: 'IYUU Token（可选，留空不推送）',
+                      hintText: '多账号填同一 Token 自动合并；多个可用逗号分隔',
+                      suffixIcon: IconButton(
+                        onPressed: () =>
+                            setDlgState(() => obscureIyuu = !obscureIyuu),
+                        icon: Icon(
+                          obscureIyuu
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          size: 18,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (errorMsg != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      errorMsg!,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: context.colors.danger,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: busy ? null : () => Navigator.of(ctx).pop(),
+                child: const Text('取消'),
+              ),
+              OutlinedButton(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        if (urlCtrl.text.trim().isEmpty ||
+                            keyCtrl.text.trim().isEmpty) {
+                          setDlgState(
+                            () => errorMsg = '请填写服务器地址和 API Key（必填）',
+                          );
+                          return;
+                        }
+                        setDlgState(() {
+                          busy = true;
+                          errorMsg = null;
+                        });
+                        final res = await ctrl.saveCloudServerConfig(
+                          serverUrl: urlCtrl.text,
+                          apiKey: keyCtrl.text,
+                          iyuuToken: iyuuCtrl.text,
+                        );
+                        if (!ctx.mounted) return;
+                        Navigator.of(ctx).pop();
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(res.message)),
+                        );
+                      },
+                child: const Text('仅保存'),
+              ),
+              FilledButton(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        if (urlCtrl.text.trim().isEmpty ||
+                            keyCtrl.text.trim().isEmpty) {
+                          setDlgState(
+                            () => errorMsg = '请填写服务器地址和 API Key（必填）',
+                          );
+                          return;
+                        }
+                        setDlgState(() {
+                          busy = true;
+                          errorMsg = null;
+                        });
+                        final res = await ctrl.startCloudHosting(
+                          serverUrl: urlCtrl.text,
+                          apiKey: keyCtrl.text,
+                          iyuuToken: iyuuCtrl.text,
+                        );
+                        if (!ctx.mounted) return;
+                        Navigator.of(ctx).pop();
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(res.message)),
+                        );
+                      },
+                child: Text(busy ? '处理中...' : '保存并启动托管'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    urlCtrl.dispose();
+    keyCtrl.dispose();
+    iyuuCtrl.dispose();
+  }
+
+  Widget _buildCloudHostingCard(
+    AppColors c,
+    AppController ctrl,
+    bool wide,
+  ) {
+    final st = ctrl.settings;
+    final hosted = st.cloudHosted;
+    final hasServer = st.cloudServerUrl.trim().isNotEmpty;
+    final hasKey = st.cloudApiKey.trim().isNotEmpty;
+    final hasIyuu = st.cloudIyuuToken.trim().isNotEmpty;
+
+    return SoftCard(
+      radius: 20,
+      padding: EdgeInsets.all(wide ? 22 : 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.cloud_done_outlined, size: 19, color: c.gold),
+                  const SizedBox(width: 8),
+                  Text(
+                    '云端定时托管',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  StatusPill(
+                    label: hosted ? '已同步托管' : '未启动托管',
+                    color: hosted ? c.success : c.textMuted,
+                    backgroundColor:
+                        hosted ? c.successSoft : c.surfaceElevated,
+                  ),
+                ],
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _showCloudServerDialog(ctrl),
+                icon: const Icon(Icons.dns_outlined, size: 16),
+                label: const Text('设置服务器'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '每日 12:00 (UTC+8) 云端自动执行服务器下发的最新活动规则；填入 IYUU Token 可接收微信战报（支持多账号，留空则不推送）。',
+            style: TextStyle(fontSize: 12.5, color: c.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: c.surfaceElevated,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Wrap(
+              spacing: 14,
+              runSpacing: 6,
+              children: [
+                Text(
+                  '服务器：${hasServer ? st.cloudServerUrl : '未设置'}',
+                  style: TextStyle(fontSize: 12, color: c.textSecondary),
+                ),
+                Text(
+                  'API Key：${hasKey ? '已配置' : '未填写（必填）'}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: hasKey ? c.success : c.warn,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  '微信推送：${hasIyuu ? '已配置 IYUU Token' : '未填（不推送）'}',
+                  style: TextStyle(fontSize: 12, color: c.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: ctrl.cloudHostingBusy
+                    ? null
+                    : () async {
+                        if (!hasServer || !hasKey) {
+                          await _showCloudServerDialog(ctrl);
+                          return;
+                        }
+                        final res = await ctrl.startCloudHosting();
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(res.message)),
+                        );
+                      },
+                icon: ctrl.cloudHostingBusy
+                    ? SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: c.surface,
+                        ),
+                      )
+                    : const Icon(Icons.cloud_upload_rounded, size: 17),
+                label: const Text('同步凭据并启动托管'),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: ctrl.cloudHostingBusy
+                    ? null
+                    : () async {
+                        if (!hasServer || !hasKey) {
+                          await _showCloudServerDialog(ctrl);
+                          return;
+                        }
+                        final res = await ctrl.triggerCloudRun();
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(res.message)),
+                        );
+                      },
+                icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                label: const Text('云端立即执行'),
+              ),
+              OutlinedButton.icon(
+                onPressed: !hasServer
+                    ? null
+                    : () {
+                        var raw = st.cloudServerUrl.trim();
+                        if (!raw.endsWith('/')) raw = '$raw/';
+                        final uri = Uri.tryParse(raw);
+                        if (uri != null) {
+                          launchUrl(uri, mode: LaunchMode.externalApplication);
+                        }
+                      },
+                icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                label: const Text('控制台'),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: c.danger,
+                  side: BorderSide(color: c.danger.withValues(alpha: 0.35)),
+                ),
+                onPressed: ctrl.cloudHostingBusy
+                    ? null
+                    : () async {
+                        final res = await ctrl.stopCloudHosting();
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(res.message)),
+                        );
+                      },
+                icon: const Icon(Icons.cloud_off_rounded, size: 16),
+                label: const Text('取消托管'),
+              ),
+            ],
+          ),
+          if (ctrl.cloudStatusMessage != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: c.surfaceElevated,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                ctrl.cloudStatusMessage!,
+                style: TextStyle(fontSize: 12, color: c.textSecondary),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 

@@ -217,6 +217,46 @@ class ConfigStore {
     return getActivities();
   }
 
+  Future<List<ActivityConfig>> applyCloudActivities(
+    List<ActivityConfig> cloudActivities,
+  ) async {
+    final valid = cloudActivities
+        .where((a) => a.id.isNotEmpty && a.name.isNotEmpty)
+        .toList();
+    if (valid.isEmpty) return getActivities();
+
+    final localEnabledById = <String, bool>{
+      for (final a in _data.activities) a.id: a.enabled,
+    };
+    final cloudIds = <String>{};
+    final merged = <ActivityConfig>[];
+
+    for (final item in valid) {
+      cloudIds.add(item.id);
+      merged.add(
+        localEnabledById.containsKey(item.id)
+            ? item.copyWith(enabled: localEnabledById[item.id])
+            : item,
+      );
+    }
+
+    for (final local in _data.activities) {
+      if (local.id.startsWith('captured-') && !cloudIds.contains(local.id)) {
+        merged.add(local);
+      }
+    }
+
+    _data = PersistedData(
+      version: _data.version,
+      account: _data.account,
+      settings: _data.settings,
+      activities: merged,
+      history: _data.history,
+    );
+    await _persist(_data);
+    return getActivities();
+  }
+
   String exportActivitiesJson() {
     return const JsonEncoder.withIndent('  ')
         .convert(_data.activities.map((a) => a.toJson()).toList());
