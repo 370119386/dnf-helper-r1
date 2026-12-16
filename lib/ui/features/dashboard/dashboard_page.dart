@@ -5,6 +5,7 @@ import '../../../domain/models/activity_models.dart';
 import '../../../domain/models/run_models.dart';
 import '../../app_controller.dart';
 import '../../core/theme/app_theme.dart';
+import '../auth/qq_login_webview_page.dart';
 import 'activity_editor_sheet.dart';
 
 class DashboardPage extends StatefulWidget {
@@ -26,13 +27,6 @@ class DashboardPage extends StatefulWidget {
 class _DashboardPageState extends State<DashboardPage> {
   String _selectedCategory = '全部';
   String _logFilter = 'all'; // 'all' | 'success' | 'error'
-  final ScrollController _logScrollController = ScrollController();
-
-  @override
-  void dispose() {
-    _logScrollController.dispose();
-    super.dispose();
-  }
 
   List<String> _buildCategories(List<ActivityConfig> list) {
     final cats = <String>{'全部'};
@@ -49,12 +43,22 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
+  Future<void> _openDualLogin() async {
+    final msg = await QqLoginWebViewPage.open(
+      context,
+      controller: widget.controller,
+      mode: LoginFlowMode.dualQr,
+    );
+    if (!mounted || msg == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
   Future<void> _confirmDelete(ActivityConfig activity) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
         title: const Text('删除活动'),
-        content: Text('确定删除「${activity.name}」吗？'),
+        content: Text('确定删除「${activity.name}」吗？此操作不可撤销。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -76,28 +80,293 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
-  void _openMobileLogSheet() {
+  void _openAddMenu() {
+    final c = context.colors;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: c.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: c.border,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                '添加新活动',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: c.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 14),
+              _SheetActionTile(
+                icon: Icons.radar_rounded,
+                iconBg: c.accentSoft,
+                iconColor: c.accent,
+                title: '打开内置浏览器采集活动',
+                subtitle: '自动抓取 DNF 官网 / 心悦 / 嘉年华接口生成步骤',
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  widget.onGoToSniffer();
+                },
+              ),
+              const SizedBox(height: 10),
+              _SheetActionTile(
+                icon: Icons.edit_note_rounded,
+                iconBg: c.successSoft,
+                iconColor: c.success,
+                title: '手动新建自定义活动',
+                subtitle: '自定义 AMS / IDE / 心悦 / 编年执行步骤',
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _openEditor();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openReportSheet() {
+    final isWide = MediaQuery.sizeOf(context).width >= 780;
+    if (isWide) {
+      showGeneralDialog<void>(
+        context: context,
+        barrierDismissible: true,
+        barrierLabel: '今日战报',
+        barrierColor: Colors.black.withValues(alpha: 0.28),
+        transitionDuration: const Duration(milliseconds: 180),
+        pageBuilder: (ctx, _, _) => Align(
+          alignment: Alignment.centerRight,
+          child: Material(
+            color: Colors.transparent,
+            child: SizedBox(
+              width: 420,
+              height: double.infinity,
+              child: ListenableBuilder(
+                listenable: widget.controller,
+                builder: (_, _) => _ReportSheetContent(
+                  controller: widget.controller,
+                  logFilter: _logFilter,
+                  onFilterChanged: (f) => setState(() => _logFilter = f),
+                  isSideDrawer: true,
+                  onRunAll: () {
+                    Navigator.of(ctx).pop();
+                    widget.controller.runAll();
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+        transitionBuilder: (_, anim, _, child) {
+          final offset = Tween(
+            begin: const Offset(1, 0),
+            end: Offset.zero,
+          ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOut));
+          return SlideTransition(position: offset, child: child);
+        },
+      );
+      return;
+    }
+
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => DraggableScrollableSheet(
+      builder: (ctx) => DraggableScrollableSheet(
         initialChildSize: 0.78,
-        minChildSize: 0.45,
-        maxChildSize: 0.95,
+        minChildSize: 0.48,
+        maxChildSize: 0.94,
         expand: false,
         builder: (_, scrollCtrl) => ListenableBuilder(
           listenable: widget.controller,
-          builder: (ctx, _) => _LiveConsolePanel(
+          builder: (_, _) => _ReportSheetContent(
             controller: widget.controller,
             logFilter: _logFilter,
             onFilterChanged: (f) => setState(() => _logFilter = f),
             scrollController: scrollCtrl,
-            isBottomSheet: true,
+            isSideDrawer: false,
+            onRunAll: () {
+              Navigator.of(ctx).pop();
+              widget.controller.runAll();
+            },
           ),
         ),
       ),
+    );
+  }
+
+  void _openActivityDetail(ActivityConfig activity) {
+    final isWide = MediaQuery.sizeOf(context).width >= 780;
+    Widget buildBody(BuildContext sheetCtx, [ScrollController? scrollCtrl]) {
+      return ListenableBuilder(
+        listenable: widget.controller,
+        builder: (_, _) {
+          final fresh = widget.controller.activities.firstWhere(
+            (a) => a.id == activity.id,
+            orElse: () => activity,
+          );
+          return _ActivityDetailSheet(
+            activity: fresh,
+            controller: widget.controller,
+            scrollController: scrollCtrl,
+            isSideDrawer: isWide,
+            onToggle: (v) => widget.controller.toggleActivity(fresh.id, v),
+            onRunSingle: () {
+              Navigator.of(sheetCtx).pop();
+              widget.controller.runSingle(fresh.id);
+            },
+            onEdit: () {
+              Navigator.of(sheetCtx).pop();
+              _openEditor(fresh);
+            },
+            onDelete: () {
+              Navigator.of(sheetCtx).pop();
+              _confirmDelete(fresh);
+            },
+          );
+        },
+      );
+    }
+
+    if (isWide) {
+      showGeneralDialog<void>(
+        context: context,
+        barrierDismissible: true,
+        barrierLabel: activity.name,
+        barrierColor: Colors.black.withValues(alpha: 0.28),
+        transitionDuration: const Duration(milliseconds: 180),
+        pageBuilder: (ctx, _, _) => Align(
+          alignment: Alignment.centerRight,
+          child: Material(
+            color: Colors.transparent,
+            child: SizedBox(
+              width: 400,
+              height: double.infinity,
+              child: buildBody(ctx),
+            ),
+          ),
+        ),
+        transitionBuilder: (_, anim, _, child) {
+          final offset = Tween(
+            begin: const Offset(1, 0),
+            end: Offset.zero,
+          ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOut));
+          return SlideTransition(position: offset, child: child);
+        },
+      );
+      return;
+    }
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: 0.72,
+        minChildSize: 0.45,
+        maxChildSize: 0.92,
+        expand: false,
+        builder: (_, scrollCtrl) => buildBody(ctx, scrollCtrl),
+      ),
+    );
+  }
+
+  _TileRunState _resolveTileState(
+    ActivityConfig activity,
+    AppController ctrl,
+  ) {
+    if (ctrl.isRunning && ctrl.currentActivityName == activity.name) {
+      return const _TileRunState(
+        kind: _TileStatusKind.running,
+        subtitle: '正在领取中...',
+      );
+    }
+
+    final summary = ctrl.latestSummary;
+    if (summary != null) {
+      final results = summary.results
+          .where((r) => r.activityId == activity.id)
+          .toList();
+      if (results.isNotEmpty) {
+        final successCount =
+            results.where((r) => r.outcome == StepOutcome.success).length;
+        final claimedCount = results
+            .where((r) => r.outcome == StepOutcome.alreadyClaimed)
+            .length;
+        final authExp =
+            results.any((r) => r.outcome == StepOutcome.authExpired);
+        final errCount =
+            results.where((r) => r.outcome == StepOutcome.error).length;
+        final rewards = results.expand((r) => r.rewards).toList();
+
+        if (authExp) {
+          return const _TileRunState(
+            kind: _TileStatusKind.warn,
+            subtitle: '登录态失效 · 需刷新',
+          );
+        }
+        if (rewards.isNotEmpty) {
+          return _TileRunState(
+            kind: _TileStatusKind.done,
+            subtitle: '已获 ${rewards.first}${rewards.length > 1 ? ' 等${rewards.length}项' : ''}',
+          );
+        }
+        if (successCount > 0) {
+          return _TileRunState(
+            kind: _TileStatusKind.done,
+            subtitle: '已完成 · 成功 $successCount 步',
+          );
+        }
+        if (claimedCount > 0 && errCount == 0) {
+          return const _TileRunState(
+            kind: _TileStatusKind.claimed,
+            subtitle: '今日已领完',
+          );
+        }
+        if (errCount > 0) {
+          return _TileRunState(
+            kind: _TileStatusKind.warn,
+            subtitle: '$errCount 步执行异常',
+          );
+        }
+      }
+    }
+
+    if (!activity.enabled) {
+      return const _TileRunState(
+        kind: _TileStatusKind.disabled,
+        subtitle: '已停用 · 点圆钮开启',
+      );
+    }
+
+    final isChronicle = activity.steps.any((s) => s.kind == StepKind.chronicle);
+    return _TileRunState(
+      kind: _TileStatusKind.idle,
+      subtitle: isChronicle
+          ? '编年 4.0 全自动'
+          : '${activity.enabledStepCount} 个步骤 · 待执行',
     );
   }
 
@@ -117,151 +386,310 @@ class _DashboardPageState extends State<DashboardPage> {
         final filtered = _selectedCategory == '全部'
             ? activities
             : activities.where((a) => a.category == _selectedCategory).toList();
+
         final enabledCount = activities.where((a) => a.enabled).length;
         final totalStepCount = activities
             .where((a) => a.enabled)
             .fold<int>(0, (acc, a) => acc + a.enabledStepCount);
 
+        final auth = ctrl.auth;
+        final loggedIn = auth?.loggedIn == true;
+        final hasHelper = auth?.hasHelperAuth == true;
+        final accountTitle = loggedIn
+            ? ((auth?.account.roleName.isNotEmpty == true)
+                ? auth!.account.roleName
+                : (auth?.account.nickname ?? 'QQ ${auth?.account.uin ?? ''}'))
+            : '未登录 QQ';
+        final areaLabel = auth?.account.areaName.isNotEmpty == true
+            ? auth!.account.areaName
+            : (loggedIn ? '待选角色' : '点击扫码绑定');
+        final rewardCount = ctrl.latestSummary?.rewards.length ?? 0;
+
         return LayoutBuilder(
           builder: (context, constraints) {
-            final isSplitDesktop = constraints.maxWidth >= 960;
-            final pad = constraints.maxWidth >= 600 ? 20.0 : 14.0;
-
-            final activitySection = Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Category chips + create button
-                Row(
-                  children: [
-                    Expanded(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: categories.map((cat) {
-                            final selected = cat == _selectedCategory;
-                            return Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: ChoiceChip(
-                                label: Text(cat),
-                                selected: selected,
-                                showCheckmark: false,
-                                labelStyle: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: selected
-                                      ? FontWeight.w600
-                                      : FontWeight.w500,
-                                  color: selected ? c.gold : c.textSecondary,
-                                ),
-                                selectedColor: c.goldSoft,
-                                side: BorderSide(
-                                  color: selected
-                                      ? c.gold.withValues(alpha: 0.45)
-                                      : c.border,
-                                ),
-                                onSelected: (_) =>
-                                    setState(() => _selectedCategory = cat),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      onPressed: () => _openEditor(),
-                      icon: const Icon(Icons.add_rounded, size: 16),
-                      label: const Text('新建'),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Expanded(
-                  child: filtered.isEmpty
-                      ? _EmptyActivitiesCard(onGoToSniffer: widget.onGoToSniffer)
-                      : ListView.separated(
-                          padding: EdgeInsets.only(
-                            bottom: isSplitDesktop ? 16 : 84,
-                          ),
-                          itemCount: filtered.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: 10),
-                          itemBuilder: (_, idx) {
-                            final activity = filtered[idx];
-                            return _ActivityCard(
-                              activity: activity,
-                              running: ctrl.isRunning,
-                              onToggle: (v) =>
-                                  ctrl.toggleActivity(activity.id, v),
-                              onRunSingle: () => ctrl.runSingle(activity.id),
-                              onEdit: () => _openEditor(activity),
-                              onDelete: () => _confirmDelete(activity),
-                            );
-                          },
-                        ),
-                ),
-              ],
-            );
+            final width = constraints.maxWidth;
+            final isCompact = width < 600;
+            final padH = isCompact ? 16.0 : 28.0;
+            final crossAxisCount = width >= 1120
+                ? 4
+                : (width >= 660 ? 3 : 2);
+            final tileHeight = isCompact ? 132.0 : 144.0;
 
             return Stack(
               children: [
-                Padding(
-                  padding: EdgeInsets.all(pad),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _HeroBanner(
-                        controller: ctrl,
-                        enabledCount: enabledCount,
-                        totalStepCount: totalStepCount,
-                        compact: constraints.maxWidth < 600,
-                        onGoToAccount: widget.onGoToAccount,
-                        onGoToSniffer: widget.onGoToSniffer,
-                      ),
-                      if (ctrl.latestSummary != null) ...[
-                        const SizedBox(height: 12),
-                        _SummaryStrip(summary: ctrl.latestSummary!),
-                      ],
-                      const SizedBox(height: 14),
-                      Expanded(
-                        child: isSplitDesktop
-                            ? Row(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Expanded(flex: 7, child: activitySection),
-                                  const SizedBox(width: 16),
-                                  Expanded(
-                                    flex: 5,
-                                    child: _LiveConsolePanel(
-                                      controller: ctrl,
-                                      logFilter: _logFilter,
-                                      onFilterChanged: (f) =>
-                                          setState(() => _logFilter = f),
-                                      scrollController: _logScrollController,
-                                      isBottomSheet: false,
+                CustomScrollView(
+                  slivers: [
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(padH, isCompact ? 12 : 22, padH, 0),
+                      sliver: SliverToBoxAdapter(
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 1180),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                // 1. Top "我的账号 ▾" Header (Mi Home / Huawei AI Life style)
+                                _HomeTopHeader(
+                                  accountTitle: accountTitle,
+                                  areaLabel: areaLabel,
+                                  enabledCount: enabledCount,
+                                  rewardCount: rewardCount,
+                                  loggedIn: loggedIn,
+                                  isCompact: isCompact,
+                                  isRunning: ctrl.isRunning,
+                                  hasReport: ctrl.latestSummary != null ||
+                                      ctrl.logs.isNotEmpty,
+                                  themeMode: ctrl.settings.themeMode,
+                                  onTapAccount: widget.onGoToAccount,
+                                  onTapReport: _openReportSheet,
+                                  onTapAdd: _openAddMenu,
+                                  onToggleTheme: ctrl.toggleThemeMode,
+                                ),
+                                SizedBox(height: isCompact ? 16 : 22),
+
+                                // 2. 快捷场景（仅 2 张宽敞大卡，绝无重复、绝不截断）
+                                Row(
+                                  children: [
+                                    Text(
+                                      '快捷场景',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: c.textSecondary,
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              )
-                            : activitySection,
+                                    const Spacer(),
+                                    Text(
+                                      ctrl.isRunning
+                                          ? '正在执行：${ctrl.currentActivityName}'
+                                          : '点击即刻执行',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: ctrl.isRunning
+                                            ? c.accent
+                                            : c.textMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                _ScenarioCardsRow(
+                                  controller: ctrl,
+                                  isCompact: isCompact,
+                                  enabledCount: enabledCount,
+                                  totalStepCount: totalStepCount,
+                                  loggedIn: loggedIn,
+                                  hasHelper: hasHelper,
+                                  onRunAll: ctrl.runAll,
+                                  onStop: ctrl.stopRun,
+                                  onDualLogin: _openDualLogin,
+                                ),
+                                SizedBox(height: isCompact ? 20 : 26),
+
+                                // 3. Category Tabs (clean text tabs like Mi Home rooms)
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: SingleChildScrollView(
+                                        scrollDirection: Axis.horizontal,
+                                        child: Row(
+                                          children: categories.map((cat) {
+                                            final selected =
+                                                cat == _selectedCategory;
+                                            final label =
+                                                cat == '全部' ? '全部活动' : cat;
+                                            return Padding(
+                                              padding: const EdgeInsets.only(
+                                                right: 18,
+                                              ),
+                                              child: GestureDetector(
+                                                onTap: () => setState(
+                                                  () => _selectedCategory = cat,
+                                                ),
+                                                behavior:
+                                                    HitTestBehavior.opaque,
+                                                child: Column(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Text(
+                                                      label,
+                                                      style: TextStyle(
+                                                        fontSize: 14.5,
+                                                        fontWeight: selected
+                                                            ? FontWeight.w700
+                                                            : FontWeight.w500,
+                                                        color: selected
+                                                            ? c.textPrimary
+                                                            : c.textMuted,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(height: 5),
+                                                    AnimatedContainer(
+                                                      duration: const Duration(
+                                                        milliseconds: 160,
+                                                      ),
+                                                      width: selected ? 18 : 0,
+                                                      height: 3,
+                                                      decoration: BoxDecoration(
+                                                        color: c.accent,
+                                                        borderRadius:
+                                                            BorderRadius
+                                                                .circular(999),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            );
+                                          }).toList(),
+                                        ),
+                                      ),
+                                    ),
+                                    if (!isCompact)
+                                      Text(
+                                        '点卡片看详情 · 点圆钮单跑',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: c.textMuted,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
-                    ],
-                  ),
+                    ),
+
+                    // 4. Smart Activity Tile Grid
+                    if (filtered.isEmpty)
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(padH, 12, padH, 100),
+                        sliver: SliverToBoxAdapter(
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 460),
+                              child: SoftCard(
+                                padding: const EdgeInsets.all(28),
+                                child: Column(
+                                  children: [
+                                    Container(
+                                      width: 52,
+                                      height: 52,
+                                      decoration: BoxDecoration(
+                                        color: c.accentSoft,
+                                        borderRadius: BorderRadius.circular(16),
+                                      ),
+                                      child: Icon(
+                                        Icons.inbox_outlined,
+                                        color: c.accent,
+                                        size: 26,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      '当前分类下暂无活动',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                        color: c.textPrimary,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      '可以使用内置采集器抓取新官网活动，或手动创建步骤',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        color: c.textMuted,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    FilledButton.icon(
+                                      onPressed: widget.onGoToSniffer,
+                                      icon: const Icon(
+                                        Icons.add_rounded,
+                                        size: 18,
+                                      ),
+                                      label: const Text('去采集新活动'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          padH,
+                          0,
+                          padH,
+                          ctrl.isRunning ? 92 : 28,
+                        ),
+                        sliver: SliverToBoxAdapter(
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints:
+                                  const BoxConstraints(maxWidth: 1180),
+                              child: GridView.builder(
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                itemCount: filtered.length,
+                                gridDelegate:
+                                    SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: crossAxisCount,
+                                  mainAxisSpacing: isCompact ? 11 : 14,
+                                  crossAxisSpacing: isCompact ? 11 : 14,
+                                  mainAxisExtent: tileHeight,
+                                ),
+                                itemBuilder: (_, idx) {
+                                  final activity = filtered[idx];
+                                  final tileState =
+                                      _resolveTileState(activity, ctrl);
+                                  return _ActivityTile(
+                                    activity: activity,
+                                    tileState: tileState,
+                                    isCompact: isCompact,
+                                    anyRunning: ctrl.isRunning,
+                                    onTapCard: () =>
+                                        _openActivityDetail(activity),
+                                    onTapAction: () {
+                                      if (!activity.enabled) {
+                                        ctrl.toggleActivity(activity.id, true);
+                                      } else if (!ctrl.isRunning) {
+                                        ctrl.runSingle(activity.id);
+                                      }
+                                    },
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-                // Mobile floating console dock bar
-                if (!isSplitDesktop && (ctrl.isRunning || ctrl.logs.isNotEmpty))
+
+                // Floating live status pill ONLY while running
+                if (ctrl.isRunning)
                   Positioned(
-                    left: 14,
-                    right: 14,
-                    bottom: 12,
-                    child: _MobileLogDockBar(
-                      controller: ctrl,
-                      onTap: _openMobileLogSheet,
+                    left: padH,
+                    right: padH,
+                    bottom: 16,
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 560),
+                        child: _RunningFloatBar(
+                          controller: ctrl,
+                          onOpenReport: _openReportSheet,
+                          onStop: ctrl.stopRun,
+                        ),
+                      ),
                     ),
                   ),
               ],
@@ -273,460 +701,258 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 }
 
-class _HeroBanner extends StatelessWidget {
-  const _HeroBanner({
-    required this.controller,
+class _HomeTopHeader extends StatelessWidget {
+  const _HomeTopHeader({
+    required this.accountTitle,
+    required this.areaLabel,
     required this.enabledCount,
-    required this.totalStepCount,
-    required this.compact,
-    required this.onGoToAccount,
-    required this.onGoToSniffer,
+    required this.rewardCount,
+    required this.loggedIn,
+    required this.isCompact,
+    required this.isRunning,
+    required this.hasReport,
+    required this.themeMode,
+    required this.onTapAccount,
+    required this.onTapReport,
+    required this.onTapAdd,
+    required this.onToggleTheme,
   });
 
-  final AppController controller;
+  final String accountTitle;
+  final String areaLabel;
   final int enabledCount;
-  final int totalStepCount;
-  final bool compact;
-  final VoidCallback onGoToAccount;
-  final VoidCallback onGoToSniffer;
+  final int rewardCount;
+  final bool loggedIn;
+  final bool isCompact;
+  final bool isRunning;
+  final bool hasReport;
+  final String themeMode;
+  final VoidCallback onTapAccount;
+  final VoidCallback onTapReport;
+  final VoidCallback onTapAdd;
+  final VoidCallback onToggleTheme;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final auth = controller.auth;
-    final loggedIn = auth?.loggedIn == true;
-    final running = controller.isRunning;
-    final progress = (controller.totalSteps > 0)
-        ? (controller.completedSteps / controller.totalSteps).clamp(0.0, 1.0)
-        : null;
+    final modeIcon = switch (themeMode) {
+      'dark' => Icons.dark_mode_rounded,
+      'system' => Icons.brightness_auto_rounded,
+      _ => Icons.light_mode_rounded,
+    };
 
-    return Container(
-      padding: EdgeInsets.all(compact ? 16 : 20),
-      decoration: BoxDecoration(
-        color: c.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: c.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            runAlignment: WrapAlignment.center,
+    return Row(
+      children: [
+        Expanded(
+          child: Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            runSpacing: 12,
+            spacing: 10,
+            runSpacing: 6,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 10,
-                    runSpacing: 6,
-                    children: [
-                      Text(
-                        '一键领奖大厅',
-                        style: TextStyle(
-                          fontSize: compact ? 18 : 20,
-                          fontWeight: FontWeight.w700,
-                          color: c.textPrimary,
-                          letterSpacing: -0.3,
-                        ),
-                      ),
-                      if (loggedIn)
-                        StatusPill(
-                          label:
-                              '${auth?.account.nickname ?? 'QQ ${auth?.account.uin ?? ''}'} 已就绪',
-                          color: c.success,
-                          backgroundColor: c.successSoft,
-                          icon: Icons.check_circle_rounded,
-                          onTap: onGoToAccount,
-                        )
-                      else
-                        StatusPill(
-                          label: '未登录 QQ · 去扫码',
-                          color: c.warn,
-                          backgroundColor: c.warnSoft,
-                          icon: Icons.qr_code_rounded,
-                          onTap: onGoToAccount,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '已启用 $enabledCount 个活动 · 共 $totalStepCount 个执行步骤，本地直连腾讯官方接口',
-                    style: TextStyle(fontSize: 12.5, color: c.textSecondary),
-                  ),
-                ],
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (!compact) ...[
-                    OutlinedButton.icon(
-                      onPressed: onGoToSniffer,
-                      icon: const Icon(Icons.radar_rounded, size: 16),
-                      label: const Text('采集新活动'),
-                    ),
-                    const SizedBox(width: 10),
-                  ],
-                  if (running)
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: c.danger,
-                        foregroundColor: Colors.white,
-                      ),
-                      onPressed: controller.stopRun,
-                      icon: const Icon(Icons.stop_rounded, size: 18),
-                      label: const Text('中止执行'),
-                    )
-                  else
-                    FilledButton.icon(
-                      onPressed: enabledCount == 0 ? null : controller.runAll,
-                      icon: const Icon(Icons.play_arrow_rounded, size: 19),
-                      label: const Text('一键全部领取'),
-                    ),
-                ],
-              ),
-            ],
-          ),
-          if (running) ...[
-            const SizedBox(height: 14),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(999),
-              child: LinearProgressIndicator(
-                value: progress,
-                minHeight: 6,
-                color: c.gold,
-                backgroundColor: c.surfaceElevated,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    controller.currentActivityName.isNotEmpty
-                        ? '正在执行：${controller.currentActivityName}'
-                        : '正在初始化任务批次...',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: c.textSecondary),
-                  ),
-                ),
-                Text(
-                  '${controller.completedSteps} / ${controller.totalSteps}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: c.gold,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _SummaryStrip extends StatelessWidget {
-  const _SummaryStrip({required this.summary});
-
-  final RunSummary summary;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: c.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: c.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              _MetricCell(
-                label: '领取成功',
-                value: summary.successCount,
-                color: c.success,
-              ),
-              _MetricCell(
-                label: '今日已领',
-                value: summary.alreadyClaimedCount,
-                color: c.info,
-              ),
-              _MetricCell(
-                label: '资格不足',
-                value: summary.notQualifiedCount,
-                color: c.warn,
-              ),
-              _MetricCell(
-                label: '异常',
-                value: summary.errorCount,
-                color: c.danger,
-              ),
-            ],
-          ),
-          if (summary.rewards.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            const Divider(height: 1),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: summary.rewards.take(12).map((r) {
-                return Container(
+              InkWell(
+                onTap: onTapAccount,
+                borderRadius: BorderRadius.circular(12),
+                child: Padding(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
+                    horizontal: 2,
+                    vertical: 2,
                   ),
-                  decoration: BoxDecoration(
-                    color: c.successSoft,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: c.success.withValues(alpha: 0.25),
-                    ),
-                  ),
-                  child: Text(
-                    r,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: c.success,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _MetricCell extends StatelessWidget {
-  const _MetricCell({
-    required this.label,
-    required this.value,
-    required this.color,
-  });
-
-  final String label;
-  final int value;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Expanded(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: TextStyle(fontSize: 11, color: c.textMuted)),
-          const SizedBox(height: 2),
-          Text(
-            '$value',
-            style: TextStyle(
-              fontSize: 19,
-              fontWeight: FontWeight.w700,
-              color: color,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ActivityCard extends StatelessWidget {
-  const _ActivityCard({
-    required this.activity,
-    required this.running,
-    required this.onToggle,
-    required this.onRunSingle,
-    required this.onEdit,
-    required this.onDelete,
-  });
-
-  final ActivityConfig activity;
-  final bool running;
-  final ValueChanged<bool> onToggle;
-  final VoidCallback onRunSingle;
-  final VoidCallback onEdit;
-  final VoidCallback onDelete;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Material(
-      color: c.surface,
-      borderRadius: BorderRadius.circular(15),
-      child: InkWell(
-        onTap: onEdit,
-        borderRadius: BorderRadius.circular(15),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(15),
-            border: Border.all(
-              color: activity.enabled ? c.border : c.border.withValues(alpha: 0.5),
-            ),
-          ),
-          child: Opacity(
-            opacity: activity.enabled ? 1.0 : 0.62,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Transform.scale(
-                  scale: 0.86,
-                  alignment: Alignment.topLeft,
-                  child: Switch(
-                    value: activity.enabled,
-                    activeThumbColor: c.gold,
-                    onChanged: onToggle,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 8,
-                        runSpacing: 4,
-                        children: [
-                          Text(
-                            activity.name,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: c.textPrimary,
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: c.surfaceElevated,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              activity.category,
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: c.textSecondary,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (activity.description.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          activity.description,
-                          maxLines: 2,
+                      Flexible(
+                        child: Text(
+                          accountTitle,
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 12,
-                            height: 1.4,
-                            color: c.textSecondary,
+                            fontSize: isCompact ? 20 : 23,
+                            fontWeight: FontWeight.w700,
+                            color: c.textPrimary,
                           ),
                         ),
-                      ],
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.layers_outlined,
-                            size: 13,
-                            color: c.textMuted,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '${activity.enabledStepCount}/${activity.steps.length} 步骤',
-                            style: TextStyle(fontSize: 11.5, color: c.textMuted),
-                          ),
-                          if (activity.url.isNotEmpty) ...[
-                            const SizedBox(width: 12),
-                            InkWell(
-                              onTap: () async {
-                                final uri = Uri.tryParse(activity.url);
-                                if (uri != null) {
-                                  await launchUrl(
-                                    uri,
-                                    mode: LaunchMode.externalApplication,
-                                  );
-                                }
-                              },
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    '官网页',
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      color: c.info,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 2),
-                                  Icon(
-                                    Icons.open_in_new_rounded,
-                                    size: 12,
-                                    color: c.info,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ],
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 22,
+                        color: c.textSecondary,
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 4),
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton.filledTonal(
-                      tooltip: '单独执行',
-                      style: IconButton.styleFrom(
-                        backgroundColor: c.goldSoft,
-                        foregroundColor: c.gold,
-                        minimumSize: const Size(36, 36),
+              ),
+              if (!isCompact)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.surface,
+                    borderRadius: BorderRadius.circular(999),
+                    boxShadow: [
+                      BoxShadow(
+                        color: c.cardShadow,
+                        blurRadius: 10,
+                        offset: const Offset(0, 2),
                       ),
-                      onPressed: running ? null : onRunSingle,
-                      icon: const Icon(Icons.play_arrow_rounded, size: 19),
-                    ),
-                    PopupMenuButton<String>(
-                      padding: EdgeInsets.zero,
-                      iconSize: 18,
-                      icon: Icon(Icons.more_horiz_rounded, color: c.textMuted),
-                      onSelected: (value) {
-                        if (value == 'edit') onEdit();
-                        if (value == 'delete') onDelete();
-                      },
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: 'edit', child: Text('编辑步骤')),
-                        PopupMenuItem(value: 'delete', child: Text('删除活动')),
-                      ],
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: loggedIn ? c.success : c.warn,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        rewardCount > 0
+                            ? '$areaLabel · $enabledCount 项活动 · 已获 $rewardCount 份'
+                            : '$areaLabel · 已启用 $enabledCount 项活动',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: c.textSecondary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+
+        // Today's Report Pill
+        Material(
+          color: c.surface,
+          borderRadius: BorderRadius.circular(999),
+          elevation: 0,
+          child: InkWell(
+            onTap: onTapReport,
+            borderRadius: BorderRadius.circular(999),
+            child: Container(
+              padding: EdgeInsets.symmetric(
+                horizontal: isCompact ? 11 : 14,
+                vertical: 9,
+              ),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(999),
+                boxShadow: [
+                  BoxShadow(
+                    color: c.cardShadow,
+                    blurRadius: 12,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(
+                        Icons.receipt_long_rounded,
+                        size: 17,
+                        color: isRunning ? c.accent : c.textPrimary,
+                      ),
+                      if (hasReport || isRunning)
+                        Positioned(
+                          right: -2,
+                          top: -2,
+                          child: Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: isRunning ? c.accent : c.success,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (!isCompact) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      '今日战报',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: c.textPrimary,
+                      ),
                     ),
                   ],
-                ),
-              ],
+                ],
+              ),
+            ),
+          ),
+        ),
+
+        if (isCompact) ...[
+          const SizedBox(width: 8),
+          _CircleIconPill(
+            icon: modeIcon,
+            tooltip: '切换深浅主题',
+            onTap: onToggleTheme,
+          ),
+        ],
+
+        const SizedBox(width: 8),
+        _CircleIconPill(
+          icon: Icons.add_rounded,
+          tooltip: '添加或采集活动',
+          onTap: onTapAdd,
+        ),
+      ],
+    );
+  }
+}
+
+class _CircleIconPill extends StatelessWidget {
+  const _CircleIconPill({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Tooltip(
+      message: tooltip,
+      child: Container(
+        decoration: BoxDecoration(
+          color: c.surface,
+          shape: BoxShape.circle,
+          boxShadow: [
+            BoxShadow(
+              color: c.cardShadow,
+              blurRadius: 12,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            child: SizedBox(
+              width: 38,
+              height: 38,
+              child: Icon(icon, size: 20, color: c.textPrimary),
             ),
           ),
         ),
@@ -735,32 +961,867 @@ class _ActivityCard extends StatelessWidget {
   }
 }
 
-class _LiveConsolePanel extends StatelessWidget {
-  const _LiveConsolePanel({
+/// 2 张宽敞场景卡片：一键全部领取 + QQ 一码双登（无多余编年重复卡，绝不截断）
+class _ScenarioCardsRow extends StatelessWidget {
+  const _ScenarioCardsRow({
+    required this.controller,
+    required this.isCompact,
+    required this.enabledCount,
+    required this.totalStepCount,
+    required this.loggedIn,
+    required this.hasHelper,
+    required this.onRunAll,
+    required this.onStop,
+    required this.onDualLogin,
+  });
+
+  final AppController controller;
+  final bool isCompact;
+  final int enabledCount;
+  final int totalStepCount;
+  final bool loggedIn;
+  final bool hasHelper;
+  final VoidCallback onRunAll;
+  final VoidCallback onStop;
+  final VoidCallback onDualLogin;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final running = controller.isRunning;
+    final progress = controller.totalSteps > 0
+        ? (controller.completedSteps / controller.totalSteps).clamp(0.0, 1.0)
+        : null;
+
+    final primaryCard = SoftCard(
+      color: c.accent,
+      radius: 20,
+      padding: EdgeInsets.symmetric(
+        horizontal: isCompact ? 16 : 20,
+        vertical: isCompact ? 15 : 18,
+      ),
+      onTap: running ? onStop : (enabledCount > 0 ? onRunAll : null),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                alignment: Alignment.center,
+                child: running
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.3,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(
+                        Icons.play_arrow_rounded,
+                        color: Colors.white,
+                        size: 26,
+                      ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      running ? '领取执行中' : '一键全部领取',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      running
+                          ? '${controller.completedSteps}/${controller.totalSteps} · ${controller.currentActivityName}'
+                          : '含编年 4.0 · 共 $enabledCount 项活动 ($totalStepCount 步)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.white.withValues(alpha: 0.86),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 13,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  running ? '停止' : '开始',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (running) ...[
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 4,
+                color: Colors.white,
+                backgroundColor: Colors.white.withValues(alpha: 0.24),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+
+    final authReady = loggedIn && hasHelper;
+    final authStatusText = authReady
+        ? 'QQ 官网 + DNF 助手均已在线'
+        : (loggedIn ? '官网已登 · 点击补登助手' : '未登录 · 点击扫码一键双登');
+
+    final authCard = SoftCard(
+      radius: 20,
+      padding: EdgeInsets.symmetric(
+        horizontal: isCompact ? 16 : 20,
+        vertical: isCompact ? 14 : 18,
+      ),
+      onTap: onDualLogin,
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: authReady ? c.successSoft : c.warnSoft,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              authReady
+                  ? Icons.verified_user_rounded
+                  : Icons.qr_code_scanner_rounded,
+              color: authReady ? c.success : c.warn,
+              size: 22,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'QQ 一码双登',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700,
+                    color: c.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  authStatusText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: authReady ? c.success : c.warn,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 22,
+            color: c.textMuted,
+          ),
+        ],
+      ),
+    );
+
+    if (isCompact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          primaryCard,
+          const SizedBox(height: 10),
+          authCard,
+        ],
+      );
+    }
+
+    return Row(
+      children: [
+        Expanded(flex: 12, child: primaryCard),
+        const SizedBox(width: 14),
+        Expanded(flex: 10, child: authCard),
+      ],
+    );
+  }
+}
+
+enum _TileStatusKind { idle, running, done, claimed, warn, disabled }
+
+class _TileRunState {
+  const _TileRunState({required this.kind, required this.subtitle});
+  final _TileStatusKind kind;
+  final String subtitle;
+}
+
+class _ChannelVisual {
+  const _ChannelVisual({
+    required this.icon,
+    required this.bg,
+    required this.color,
+  });
+
+  final IconData icon;
+  final Color bg;
+  final Color color;
+}
+
+_ChannelVisual _channelVisualFor(ActivityConfig a) {
+  final isChronicle = a.steps.any((s) => s.kind == StepKind.chronicle) ||
+      a.category.contains('助手') ||
+      a.name.contains('编年');
+  if (isChronicle) {
+    return const _ChannelVisual(
+      icon: Icons.auto_stories_rounded,
+      bg: Color(0x1FF59E0B),
+      color: Color(0xFFD97706),
+    );
+  }
+  if (a.category.contains('心悦') || a.name.contains('心悦')) {
+    return const _ChannelVisual(
+      icon: Icons.workspace_premium_rounded,
+      bg: Color(0x1F9333EA),
+      color: Color(0xFF9333EA),
+    );
+  }
+  if (a.category.contains('道聚城') || a.name.contains('道聚城')) {
+    return const _ChannelVisual(
+      icon: Icons.shopping_bag_rounded,
+      bg: Color(0x1F0FA968),
+      color: Color(0xFF0FA968),
+    );
+  }
+  if (a.name.contains('WeGame') || a.name.contains('嘉年华')) {
+    return const _ChannelVisual(
+      icon: Icons.card_giftcard_rounded,
+      bg: Color(0x1F0A59F7),
+      color: Color(0xFF0A59F7),
+    );
+  }
+  if (a.name.contains('井盖') || a.name.contains('挑战')) {
+    return const _ChannelVisual(
+      icon: Icons.emoji_events_rounded,
+      bg: Color(0x1F0284C7),
+      color: Color(0xFF0284C7),
+    );
+  }
+  return const _ChannelVisual(
+    icon: Icons.auto_awesome_rounded,
+    bg: Color(0x1F4F46E5),
+    color: Color(0xFF4F46E5),
+  );
+}
+
+/// 华为智慧生活 / 米家标志性智能磁贴卡片
+class _ActivityTile extends StatelessWidget {
+  const _ActivityTile({
+    required this.activity,
+    required this.tileState,
+    required this.isCompact,
+    required this.anyRunning,
+    required this.onTapCard,
+    required this.onTapAction,
+  });
+
+  final ActivityConfig activity;
+  final _TileRunState tileState;
+  final bool isCompact;
+  final bool anyRunning;
+  final VoidCallback onTapCard;
+  final VoidCallback onTapAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final visual = _channelVisualFor(activity);
+    final disabled = !activity.enabled;
+
+    final Color btnBg;
+    final Color btnFg;
+    final Widget btnChild;
+
+    switch (tileState.kind) {
+      case _TileStatusKind.running:
+        btnBg = c.accentSoft;
+        btnFg = c.accent;
+        btnChild = SizedBox(
+          width: 15,
+          height: 15,
+          child: CircularProgressIndicator(strokeWidth: 2, color: btnFg),
+        );
+      case _TileStatusKind.done:
+        btnBg = c.accent;
+        btnFg = Colors.white;
+        btnChild = const Icon(Icons.check_rounded, size: 18, color: Colors.white);
+      case _TileStatusKind.claimed:
+        btnBg = c.successSoft;
+        btnFg = c.success;
+        btnChild = Icon(Icons.done_all_rounded, size: 17, color: btnFg);
+      case _TileStatusKind.warn:
+        btnBg = c.warnSoft;
+        btnFg = c.warn;
+        btnChild = Icon(Icons.priority_high_rounded, size: 17, color: btnFg);
+      case _TileStatusKind.disabled:
+        btnBg = c.surfaceElevated;
+        btnFg = c.textMuted;
+        btnChild = Icon(Icons.power_settings_new_rounded, size: 17, color: btnFg);
+      case _TileStatusKind.idle:
+        btnBg = c.surfaceElevated;
+        btnFg = c.textSecondary;
+        btnChild = Icon(Icons.play_arrow_rounded, size: 19, color: btnFg);
+    }
+
+    final Color subColor = switch (tileState.kind) {
+      _TileStatusKind.running => c.accent,
+      _TileStatusKind.done => c.accent,
+      _TileStatusKind.claimed => c.success,
+      _TileStatusKind.warn => c.warn,
+      _TileStatusKind.disabled => c.textMuted,
+      _TileStatusKind.idle => c.textSecondary,
+    };
+
+    return SoftCard(
+      radius: 20,
+      padding: EdgeInsets.all(isCompact ? 13 : 16),
+      onTap: onTapCard,
+      child: Opacity(
+        opacity: disabled ? 0.62 : 1.0,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: isCompact ? 38 : 42,
+                  height: isCompact ? 38 : 42,
+                  decoration: BoxDecoration(
+                    color: disabled ? c.surfaceElevated : visual.bg,
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    visual.icon,
+                    size: isCompact ? 20 : 22,
+                    color: disabled ? c.textMuted : visual.color,
+                  ),
+                ),
+                const Spacer(),
+                Material(
+                  color: btnBg,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: anyRunning ? null : onTapAction,
+                    child: SizedBox(
+                      width: isCompact ? 34 : 36,
+                      height: isCompact ? 34 : 36,
+                      child: Center(child: btnChild),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  activity.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: isCompact ? 13.5 : 14.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  tileState.subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: isCompact ? 11.5 : 12,
+                    fontWeight: tileState.kind == _TileStatusKind.done ||
+                            tileState.kind == _TileStatusKind.warn
+                        ? FontWeight.w600
+                        : FontWeight.w400,
+                    color: subColor,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RunningFloatBar extends StatelessWidget {
+  const _RunningFloatBar({
+    required this.controller,
+    required this.onOpenReport,
+    required this.onStop,
+  });
+
+  final AppController controller;
+  final VoidCallback onOpenReport;
+  final VoidCallback onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Material(
+      color: c.surface,
+      borderRadius: BorderRadius.circular(999),
+      elevation: 6,
+      shadowColor: Colors.black.withValues(alpha: 0.16),
+      child: InkWell(
+        onTap: onOpenReport,
+        borderRadius: BorderRadius.circular(999),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: c.accent,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '${controller.completedSteps}/${controller.totalSteps} · ${controller.currentActivityName.isEmpty ? '准备执行...' : controller.currentActivityName}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.textPrimary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: onOpenReport,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  minimumSize: const Size(0, 32),
+                ),
+                child: const Text('看日志'),
+              ),
+              const SizedBox(width: 4),
+              FilledButton(
+                onPressed: onStop,
+                style: FilledButton.styleFrom(
+                  backgroundColor: c.dangerSoft,
+                  foregroundColor: c.danger,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  minimumSize: const Size(0, 32),
+                ),
+                child: const Text('停止'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 点击磁贴滑出的活动详情抽屉（步骤战报 + 开关 + 编辑/单跑/官网）
+class _ActivityDetailSheet extends StatelessWidget {
+  const _ActivityDetailSheet({
+    required this.activity,
+    required this.controller,
+    required this.isSideDrawer,
+    required this.onToggle,
+    required this.onRunSingle,
+    required this.onEdit,
+    required this.onDelete,
+    this.scrollController,
+  });
+
+  final ActivityConfig activity;
+  final AppController controller;
+  final bool isSideDrawer;
+  final ValueChanged<bool> onToggle;
+  final VoidCallback onRunSingle;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+  final ScrollController? scrollController;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final visual = _channelVisualFor(activity);
+    final stepResults = (controller.latestSummary?.results ?? const [])
+        .where((r) => r.activityId == activity.id)
+        .toList();
+
+    return Container(
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: isSideDrawer
+            ? const BorderRadius.horizontal(left: Radius.circular(24))
+            : const BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: SafeArea(
+        child: Column(
+          children: [
+            if (!isSideDrawer)
+              Padding(
+                padding: const EdgeInsets.only(top: 10, bottom: 4),
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: c.border,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
+              child: Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: visual.bg,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(visual.icon, color: visual.color, size: 22),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          activity.name,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: c.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${activity.category} · ${activity.enabledStepCount}/${activity.steps.length} 个步骤',
+                          style: TextStyle(fontSize: 12, color: c.textMuted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: Icon(Icons.close_rounded, color: c.textSecondary),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                controller: scrollController,
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+                children: [
+                  if (activity.description.isNotEmpty) ...[
+                    Text(
+                      activity.description,
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.5,
+                        color: c.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+
+                  // Enable toggle row inside rounded box
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.canvas,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '参与「一键全部领取」',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: c.textPrimary,
+                                ),
+                              ),
+                              Text(
+                                activity.enabled ? '已加入自动领奖队列' : '已暂停自动执行',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: c.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          value: activity.enabled,
+                          onChanged: onToggle,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+
+                  // Recent results or step list
+                  Text(
+                    stepResults.isNotEmpty ? '最近一次执行战报' : '包含的执行步骤',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: c.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (stepResults.isNotEmpty)
+                    ...stepResults.map((r) {
+                      final color = switch (r.outcome) {
+                        StepOutcome.success => c.success,
+                        StepOutcome.alreadyClaimed => c.textMuted,
+                        StepOutcome.authExpired || StepOutcome.error => c.danger,
+                        _ => c.warn,
+                      };
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: c.canvas,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    color: color,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    r.stepName,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: c.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              r.message,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: c.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    })
+                  else
+                    ...activity.steps.map(
+                      (s) => Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.canvas,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              s.enabled
+                                  ? Icons.check_circle_outline_rounded
+                                  : Icons.pause_circle_outline_rounded,
+                              size: 16,
+                              color: s.enabled ? c.accent : c.textMuted,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                s.name,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: s.enabled
+                                      ? c.textPrimary
+                                      : c.textMuted,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              s.kind.name.toUpperCase(),
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: c.textMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+
+            // Bottom Action Bar
+            Container(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: c.border)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  FilledButton.icon(
+                    onPressed: controller.isRunning ? null : onRunSingle,
+                    icon: const Icon(Icons.play_arrow_rounded, size: 19),
+                    label: const Text('立即单独执行此活动'),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: onEdit,
+                          icon: const Icon(Icons.edit_outlined, size: 16),
+                          label: const Text('编辑'),
+                        ),
+                      ),
+                      if (activity.url.startsWith('http')) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => launchUrl(
+                              Uri.parse(activity.url),
+                              mode: LaunchMode.externalApplication,
+                            ),
+                            icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                            label: const Text('官网'),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 8),
+                      IconButton.outlined(
+                        onPressed: onDelete,
+                        tooltip: '删除活动',
+                        style: IconButton.styleFrom(
+                          foregroundColor: c.danger,
+                          side: BorderSide(color: c.dangerSoft),
+                        ),
+                        icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 今日战报与实时日志抽屉
+class _ReportSheetContent extends StatelessWidget {
+  const _ReportSheetContent({
     required this.controller,
     required this.logFilter,
     required this.onFilterChanged,
-    required this.scrollController,
-    required this.isBottomSheet,
+    required this.isSideDrawer,
+    required this.onRunAll,
+    this.scrollController,
   });
 
   final AppController controller;
   final String logFilter;
   final ValueChanged<String> onFilterChanged;
-  final ScrollController scrollController;
-  final bool isBottomSheet;
-
-  String _fmtTime(String iso) {
-    final dt = DateTime.tryParse(iso)?.toLocal();
-    if (dt == null) return '';
-    return '${dt.hour.toString().padLeft(2, '0')}:'
-        '${dt.minute.toString().padLeft(2, '0')}:'
-        '${dt.second.toString().padLeft(2, '0')}';
-  }
+  final bool isSideDrawer;
+  final VoidCallback onRunAll;
+  final ScrollController? scrollController;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final summary = controller.latestSummary;
+
     final filteredLogs = controller.logs.where((e) {
       if (logFilter == 'success') return e.level == RunLogLevel.success;
       if (logFilter == 'error') {
@@ -772,142 +1833,352 @@ class _LiveConsolePanel extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: c.surface,
-        borderRadius: isBottomSheet
-            ? const BorderRadius.vertical(top: Radius.circular(22))
-            : BorderRadius.circular(16),
-        border: Border.all(color: c.border),
+        borderRadius: isSideDrawer
+            ? const BorderRadius.horizontal(left: Radius.circular(24))
+            : const BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      child: Column(
-        children: [
-          if (isBottomSheet) ...[
-            const SizedBox(height: 10),
-            Container(
-              width: 38,
-              height: 4,
-              decoration: BoxDecoration(
-                color: c.border,
-                borderRadius: BorderRadius.circular(999),
-              ),
-            ),
-          ],
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 12, 10),
-            child: Row(
-              children: [
-                Icon(Icons.terminal_rounded, size: 17, color: c.success),
-                const SizedBox(width: 8),
-                Text(
-                  '实时执行日志',
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: c.textPrimary,
+      child: SafeArea(
+        child: Column(
+          children: [
+            if (!isSideDrawer)
+              Padding(
+                padding: const EdgeInsets.only(top: 10, bottom: 4),
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: c.border,
+                    borderRadius: BorderRadius.circular(999),
                   ),
                 ),
-                if (controller.isRunning) ...[
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 12,
-                    height: 12,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: c.gold,
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
+              child: Row(
+                children: [
+                  Text(
+                    '今日战报',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: c.textPrimary,
                     ),
+                  ),
+                  const Spacer(),
+                  if (controller.logs.isNotEmpty)
+                    IconButton(
+                      tooltip: '清空当前日志',
+                      icon: Icon(
+                        Icons.delete_sweep_outlined,
+                        size: 20,
+                        color: c.textSecondary,
+                      ),
+                      onPressed: controller.clearLogs,
+                    ),
+                  IconButton(
+                    icon: Icon(Icons.close_rounded, color: c.textSecondary),
+                    onPressed: () => Navigator.of(context).pop(),
                   ),
                 ],
-                const Spacer(),
-                _LogFilterTab(
-                  label: '全部',
-                  active: logFilter == 'all',
-                  onTap: () => onFilterChanged('all'),
-                ),
-                const SizedBox(width: 4),
-                _LogFilterTab(
-                  label: '成功',
-                  active: logFilter == 'success',
-                  onTap: () => onFilterChanged('success'),
-                ),
-                const SizedBox(width: 4),
-                _LogFilterTab(
-                  label: '异常',
-                  active: logFilter == 'error',
-                  onTap: () => onFilterChanged('error'),
-                ),
-                IconButton(
-                  tooltip: '清空日志',
-                  icon: Icon(
-                    Icons.cleaning_services_outlined,
-                    size: 16,
-                    color: c.textMuted,
-                  ),
-                  onPressed: controller.clearLogs,
-                ),
-              ],
+              ),
             ),
-          ),
-          const Divider(height: 1),
-          Expanded(
-            child: filteredLogs.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        '点击「一键全部领取」后，接口战报与步骤日志将实时展示在此处',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12.5, color: c.textMuted),
-                      ),
+
+            // KPI Trio
+            if (summary != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                child: Row(
+                  children: [
+                    _KpiBox(
+                      label: '领取成功',
+                      value: '${summary.successCount}',
+                      color: c.success,
                     ),
-                  )
-                : ListView.builder(
-                    controller: scrollController,
-                    padding: const EdgeInsets.all(14),
-                    itemCount: filteredLogs.length,
-                    itemBuilder: (_, i) {
-                      final entry = filteredLogs[i];
-                      final color = switch (entry.level) {
-                        RunLogLevel.success => c.success,
-                        RunLogLevel.warn => c.warn,
-                        RunLogLevel.error => c.danger,
-                        RunLogLevel.info => c.textSecondary,
-                      };
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Text.rich(
-                          TextSpan(
-                            style: const TextStyle(
-                              fontSize: 12,
-                              height: 1.45,
-                              fontFamily: 'monospace',
-                            ),
-                            children: [
-                              TextSpan(
-                                text: '[${_fmtTime(entry.timestamp)}] ',
-                                style: TextStyle(color: c.textMuted),
-                              ),
-                              if (entry.stepName != null)
-                                TextSpan(
-                                  text: '[${entry.stepName}] ',
-                                  style: TextStyle(color: c.info),
+                    const SizedBox(width: 8),
+                    _KpiBox(
+                      label: '今日已领',
+                      value: '${summary.alreadyClaimedCount}',
+                      color: c.accent,
+                    ),
+                    const SizedBox(width: 8),
+                    _KpiBox(
+                      label: '异常/待检',
+                      value: '${summary.errorCount}',
+                      color: summary.errorCount > 0 ? c.danger : c.textMuted,
+                    ),
+                  ],
+                ),
+              ),
+
+            // Rewards Strip
+            if (summary != null && summary.rewards.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: c.successSoft,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '本次收获（共 ${summary.rewards.length} 项）',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: c.success,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: summary.rewards
+                            .take(12)
+                            .map(
+                              (r) => Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 4,
                                 ),
-                              TextSpan(
-                                text: entry.message,
-                                style: TextStyle(color: color),
+                                decoration: BoxDecoration(
+                                  color: c.surface,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  r,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: c.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+            // Filter pills
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+              child: Row(
+                children: [
+                  _MiniFilterPill(
+                    label: '全部 (${controller.logs.length})',
+                    active: logFilter == 'all',
+                    onTap: () => onFilterChanged('all'),
+                  ),
+                  const SizedBox(width: 8),
+                  _MiniFilterPill(
+                    label: '成功',
+                    active: logFilter == 'success',
+                    onTap: () => onFilterChanged('success'),
+                  ),
+                  const SizedBox(width: 8),
+                  _MiniFilterPill(
+                    label: '异常',
+                    active: logFilter == 'error',
+                    onTap: () => onFilterChanged('error'),
+                  ),
+                ],
+              ),
+            ),
+
+            // Log list or clean actionable empty state
+            Expanded(
+              child: filteredLogs.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(28),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                color: c.canvas,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                Icons.receipt_long_outlined,
+                                color: c.textMuted,
+                                size: 24,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              controller.logs.isEmpty
+                                  ? '本次尚未执行领奖'
+                                  : '该筛选下暂无记录',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: c.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              '执行一键领奖后，每步奖励与接口状态都会实时展示在这里',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: c.textMuted,
+                              ),
+                            ),
+                            if (controller.logs.isEmpty) ...[
+                              const SizedBox(height: 16),
+                              FilledButton.icon(
+                                onPressed: onRunAll,
+                                icon: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text('立即一键全部领取'),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      controller: scrollController,
+                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                      itemCount: filteredLogs.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (_, idx) {
+                        final item =
+                            filteredLogs[filteredLogs.length - 1 - idx];
+                        final dotColor = switch (item.level) {
+                          RunLogLevel.success => c.success,
+                          RunLogLevel.warn => c.warn,
+                          RunLogLevel.error => c.danger,
+                          RunLogLevel.info => c.accent,
+                        };
+                        final time = item.timestamp.length >= 19
+                            ? item.timestamp.substring(11, 19)
+                            : item.timestamp;
+                        return Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: c.canvas,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 7,
+                                    height: 7,
+                                    decoration: BoxDecoration(
+                                      color: dotColor,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 7),
+                                  Expanded(
+                                    child: Text(
+                                      item.stepName?.isNotEmpty == true
+                                          ? item.stepName!
+                                          : (item.activityName ?? '系统状态'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: c.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    time,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: c.textMuted,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                item.message,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  height: 1.4,
+                                  color: c.textSecondary,
+                                ),
                               ),
                             ],
                           ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ],
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _LogFilterTab extends StatelessWidget {
-  const _LogFilterTab({
+class _KpiBox extends StatelessWidget {
+  const _KpiBox({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+        decoration: BoxDecoration(
+          color: c.canvas,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          children: [
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 19,
+                fontWeight: FontWeight.w700,
+                color: color,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: TextStyle(fontSize: 11.5, color: c.textMuted),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniFilterPill extends StatelessWidget {
+  const _MiniFilterPill({
     required this.label,
     required this.active,
     required this.onTap,
@@ -920,21 +2191,21 @@ class _LogFilterTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: active ? c.goldSoft : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-            color: active ? c.gold : c.textMuted,
+    return Material(
+      color: active ? c.accentSoft : c.canvas,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+              color: active ? c.accent : c.textSecondary,
+            ),
           ),
         ),
       ),
@@ -942,106 +2213,70 @@ class _LogFilterTab extends StatelessWidget {
   }
 }
 
-class _MobileLogDockBar extends StatelessWidget {
-  const _MobileLogDockBar({
-    required this.controller,
+class _SheetActionTile extends StatelessWidget {
+  const _SheetActionTile({
+    required this.icon,
+    required this.iconBg,
+    required this.iconColor,
+    required this.title,
+    required this.subtitle,
     required this.onTap,
   });
 
-  final AppController controller;
+  final IconData icon;
+  final Color iconBg;
+  final Color iconColor;
+  final String title;
+  final String subtitle;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final last = controller.logs.isNotEmpty ? controller.logs.last : null;
     return Material(
-      color: c.surfaceElevated,
-      elevation: 6,
-      borderRadius: BorderRadius.circular(14),
+      color: c.canvas,
+      borderRadius: BorderRadius.circular(18),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(14),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: c.gold.withValues(alpha: 0.35)),
-          ),
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
           child: Row(
             children: [
-              if (controller.isRunning)
-                SizedBox(
-                  width: 15,
-                  height: 15,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: c.gold,
-                  ),
-                )
-              else
-                Icon(Icons.terminal_rounded, size: 17, color: c.success),
-              const SizedBox(width: 10),
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(icon, color: iconColor, size: 22),
+              ),
+              const SizedBox(width: 12),
               Expanded(
-                child: Text(
-                  last?.message ?? '查看执行日志（${controller.logs.length} 条）',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12.5, color: c.textPrimary),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: TextStyle(fontSize: 12, color: c.textMuted),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Text(
-                '展开',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: c.gold,
-                ),
-              ),
-              Icon(Icons.keyboard_arrow_up_rounded, size: 18, color: c.gold),
+              Icon(Icons.chevron_right_rounded, color: c.textMuted),
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _EmptyActivitiesCard extends StatelessWidget {
-  const _EmptyActivitiesCard({required this.onGoToSniffer});
-
-  final VoidCallback onGoToSniffer;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.card_giftcard_rounded, size: 42, color: c.textMuted),
-          const SizedBox(height: 10),
-          Text(
-            '当前分类下暂无活动',
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: c.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            '可前往「采集」打开任意官方活动页自动生成领奖步骤',
-            style: TextStyle(fontSize: 12.5, color: c.textSecondary),
-          ),
-          const SizedBox(height: 14),
-          OutlinedButton.icon(
-            onPressed: onGoToSniffer,
-            icon: const Icon(Icons.radar_rounded, size: 16),
-            label: const Text('去采集活动'),
-          ),
-        ],
       ),
     );
   }

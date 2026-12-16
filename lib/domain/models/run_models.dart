@@ -194,7 +194,7 @@ class AppSettings {
     this.maxDelayMs = 1600,
     this.defaultMaxRetries = 2,
     this.stopOnAuthExpired = true,
-    this.themeMode = 'dark',
+    this.themeMode = 'light',
   });
 
   final int minDelayMs;
@@ -238,7 +238,7 @@ class AppSettings {
             ? (json['defaultMaxRetries'] as num).toInt()
             : 2,
         stopOnAuthExpired: json['stopOnAuthExpired'] != false,
-        themeMode: (json['themeMode'] ?? 'dark').toString(),
+        themeMode: (json['themeMode'] ?? 'light').toString(),
       );
 }
 

@@ -64,9 +64,9 @@ class AppController extends ChangeNotifier {
   List<DnfDiscoveredAreaRoles> discoveredAreas = const [];
 
   ThemeMode get themeMode => switch (settings.themeMode) {
-        'light' => ThemeMode.light,
+        'dark' => ThemeMode.dark,
         'system' => ThemeMode.system,
-        _ => ThemeMode.dark,
+        _ => ThemeMode.light,
       };
 
   Future<void> init() async {
@@ -141,9 +141,9 @@ class AppController extends ChangeNotifier {
 
   Future<void> toggleThemeMode() async {
     final nextMode = switch (settings.themeMode) {
-      'dark' => 'light',
-      'light' => 'system',
-      _ => 'dark',
+      'light' => 'dark',
+      'dark' => 'system',
+      _ => 'light',
     };
     await updateSettings(settings.copyWith(themeMode: nextMode));
   }

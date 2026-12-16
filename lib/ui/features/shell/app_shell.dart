@@ -39,14 +39,14 @@ class _AppShellState extends State<AppShell> {
 
         if (isDesktop) {
           return Scaffold(
+            backgroundColor: c.canvas,
             body: Row(
               children: [
-                _DesktopSidebar(
+                _HarmonyRail(
                   controller: ctrl,
                   selectedIndex: _tabIndex,
                   onSelect: (idx) => setState(() => _tabIndex = idx),
                 ),
-                VerticalDivider(width: 1, color: c.border),
                 Expanded(
                   child: IndexedStack(
                     index: _tabIndex,
@@ -58,73 +58,44 @@ class _AppShellState extends State<AppShell> {
           );
         }
 
-        // Mobile / Android / Narrow Window layout
+        // Mobile / Android layout: clean SafeArea canvas + soft floating bottom bar
         return Scaffold(
-          appBar: AppBar(
-            titleSpacing: 16,
-            title: Row(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Image.asset(
-                    'assets/icon.png',
-                    width: 28,
-                    height: 28,
-                    fit: BoxFit.cover,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                const Text('DNF 领奖助手'),
-              ],
+          backgroundColor: c.canvas,
+          body: SafeArea(
+            bottom: false,
+            child: IndexedStack(
+              index: _tabIndex,
+              children: pages,
             ),
-            actions: [
-              ListenableBuilder(
-                listenable: ctrl,
-                builder: (_, _) {
-                  final mode = ctrl.settings.themeMode;
-                  final icon = switch (mode) {
-                    'light' => Icons.light_mode_outlined,
-                    'system' => Icons.contrast_rounded,
-                    _ => Icons.dark_mode_outlined,
-                  };
-                  return IconButton(
-                    tooltip: '切换主题',
-                    icon: Icon(icon, size: 20, color: c.textSecondary),
-                    onPressed: ctrl.toggleThemeMode,
-                  );
-                },
-              ),
-              const SizedBox(width: 4),
-            ],
-          ),
-          body: IndexedStack(
-            index: _tabIndex,
-            children: pages,
           ),
           bottomNavigationBar: Container(
             decoration: BoxDecoration(
+              color: c.surface,
               border: Border(top: BorderSide(color: c.border)),
             ),
-            child: NavigationBar(
-              selectedIndex: _tabIndex,
-              onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-              destinations: const [
-                NavigationDestination(
-                  icon: Icon(Icons.card_giftcard_outlined),
-                  selectedIcon: Icon(Icons.card_giftcard_rounded),
-                  label: '领奖',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.radar_outlined),
-                  selectedIcon: Icon(Icons.radar_rounded),
-                  label: '采集',
-                ),
-                NavigationDestination(
-                  icon: Icon(Icons.person_outline_rounded),
-                  selectedIcon: Icon(Icons.person_rounded),
-                  label: '账号',
-                ),
-              ],
+            child: SafeArea(
+              top: false,
+              child: NavigationBar(
+                selectedIndex: _tabIndex,
+                onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+                destinations: const [
+                  NavigationDestination(
+                    icon: Icon(Icons.home_outlined),
+                    selectedIcon: Icon(Icons.home_rounded),
+                    label: '首页',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.add_circle_outline_rounded),
+                    selectedIcon: Icon(Icons.add_circle_rounded),
+                    label: '采集',
+                  ),
+                  NavigationDestination(
+                    icon: Icon(Icons.person_outline_rounded),
+                    selectedIcon: Icon(Icons.person_rounded),
+                    label: '我的',
+                  ),
+                ],
+              ),
             ),
           ),
         );
@@ -133,8 +104,9 @@ class _AppShellState extends State<AppShell> {
   }
 }
 
-class _DesktopSidebar extends StatelessWidget {
-  const _DesktopSidebar({
+/// 华为智慧生活 / HarmonyOS 极简圆润窄导航栏（84px）
+class _HarmonyRail extends StatelessWidget {
+  const _HarmonyRail({
     required this.controller,
     required this.selectedIndex,
     required this.onSelect,
@@ -147,174 +119,139 @@ class _DesktopSidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+
     return Container(
-      width: 224,
-      color: c.surface,
-      padding: const EdgeInsets.fromLTRB(14, 18, 14, 16),
+      width: 86,
+      color: c.rail,
+      padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 10),
       child: ListenableBuilder(
         listenable: controller,
         builder: (context, _) {
           final auth = controller.auth;
           final loggedIn = auth?.loggedIn == true;
-          final modeLabel = switch (controller.settings.themeMode) {
-            'light' => '浅色模式',
-            'system' => '跟随系统',
-            _ => '暗黑模式',
-          };
+          final nickname = auth?.account.nickname ?? '';
+          final initial = nickname.isNotEmpty
+              ? nickname.characters.first
+              : (loggedIn ? 'Q' : '?');
+
           final modeIcon = switch (controller.settings.themeMode) {
-            'light' => Icons.light_mode_outlined,
-            'system' => Icons.contrast_rounded,
-            _ => Icons.dark_mode_outlined,
+            'dark' => Icons.dark_mode_rounded,
+            'system' => Icons.brightness_auto_rounded,
+            _ => Icons.light_mode_rounded,
+          };
+          final modeTip = switch (controller.settings.themeMode) {
+            'dark' => '当前：护眼深色（点击切换）',
+            'system' => '当前：跟随系统（点击切换）',
+            _ => '当前：鸿蒙浅色（点击切换）',
           };
 
           return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Brand header
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: Row(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(11),
-                      child: Image.asset(
-                        'assets/icon.png',
-                        width: 36,
-                        height: 36,
-                        fit: BoxFit.cover,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'DNF 领奖助手',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: c.textPrimary,
-                              letterSpacing: -0.2,
-                            ),
-                          ),
-                          Text(
-                            'Windows · Android',
-                            style: TextStyle(fontSize: 11, color: c.textMuted),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+              // App icon
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Image.asset(
+                  'assets/icon.png',
+                  width: 40,
+                  height: 40,
+                  fit: BoxFit.cover,
                 ),
               ),
               const SizedBox(height: 22),
 
-              _SidebarNavItem(
-                icon: Icons.card_giftcard_rounded,
-                label: '一键领奖',
+              _RailItem(
+                icon: Icons.home_outlined,
+                selectedIcon: Icons.home_rounded,
+                label: '首页',
                 selected: selectedIndex == 0,
-                badge: controller.isRunning ? '运行中' : null,
+                showDot: controller.isRunning,
                 onTap: () => onSelect(0),
               ),
-              const SizedBox(height: 4),
-              _SidebarNavItem(
-                icon: Icons.radar_rounded,
-                label: '活动采集',
+              const SizedBox(height: 8),
+              _RailItem(
+                icon: Icons.add_circle_outline_rounded,
+                selectedIcon: Icons.add_circle_rounded,
+                label: '采集',
                 selected: selectedIndex == 1,
-                badge: controller.capturedRequests.isNotEmpty
-                    ? '${controller.capturedRequests.length}'
-                    : null,
+                showDot: controller.capturedRequests.isNotEmpty,
                 onTap: () => onSelect(1),
               ),
-              const SizedBox(height: 4),
-              _SidebarNavItem(
-                icon: Icons.person_rounded,
-                label: '账号与设置',
+              const SizedBox(height: 8),
+              _RailItem(
+                icon: Icons.person_outline_rounded,
+                selectedIcon: Icons.person_rounded,
+                label: '我的',
                 selected: selectedIndex == 2,
                 onTap: () => onSelect(2),
               ),
 
               const Spacer(),
 
-              // Quick account status pill
-              InkWell(
-                onTap: () => onSelect(2),
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  padding: const EdgeInsets.all(11),
-                  decoration: BoxDecoration(
-                    color: c.surfaceElevated,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: c.border),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: loggedIn ? c.success : c.warn,
-                        ),
-                      ),
-                      const SizedBox(width: 9),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              loggedIn
-                                  ? (auth?.account.nickname ??
-                                      'QQ ${auth?.account.uin ?? ''}')
-                                  : '未登录 QQ',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: c.textPrimary,
-                              ),
-                            ),
-                            Text(
-                              loggedIn
-                                  ? (auth?.account.roleName.isNotEmpty == true
-                                      ? '${auth!.account.areaName} · ${auth.account.roleName}'
-                                      : '点击绑定领奖角色')
-                                  : '点击去扫码双登',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style:
-                                  TextStyle(fontSize: 11, color: c.textMuted),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+              // Theme switcher pill
+              Tooltip(
+                message: modeTip,
+                child: Material(
+                  color: c.surface,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: controller.toggleThemeMode,
+                    child: SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: Icon(modeIcon, size: 19, color: c.textSecondary),
+                    ),
                   ),
                 ),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 12),
 
-              // Theme switch
-              InkWell(
-                onTap: controller.toggleThemeMode,
-                borderRadius: BorderRadius.circular(10),
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  child: Row(
+              // Account avatar button
+              Tooltip(
+                message: loggedIn
+                    ? '${auth?.account.nickname ?? 'QQ'}（点击管理账号）'
+                    : '未登录 QQ（点击扫码）',
+                child: InkWell(
+                  onTap: () => onSelect(2),
+                  customBorder: const CircleBorder(),
+                  child: Stack(
                     children: [
-                      Icon(modeIcon, size: 16, color: c.textSecondary),
-                      const SizedBox(width: 8),
-                      Text(
-                        modeLabel,
-                        style: TextStyle(fontSize: 12, color: c.textSecondary),
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: loggedIn ? c.accent : c.surface,
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: c.cardShadow,
+                              blurRadius: 10,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          initial,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: loggedIn ? Colors.white : c.textMuted,
+                          ),
+                        ),
                       ),
-                      const Spacer(),
-                      Text(
-                        'v2.0',
-                        style: TextStyle(fontSize: 11, color: c.textMuted),
+                      Positioned(
+                        right: 1,
+                        bottom: 1,
+                        child: Container(
+                          width: 11,
+                          height: 11,
+                          decoration: BoxDecoration(
+                            color: loggedIn ? c.success : c.warn,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: c.rail, width: 2),
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -328,64 +265,67 @@ class _DesktopSidebar extends StatelessWidget {
   }
 }
 
-class _SidebarNavItem extends StatelessWidget {
-  const _SidebarNavItem({
+class _RailItem extends StatelessWidget {
+  const _RailItem({
     required this.icon,
+    required this.selectedIcon,
     required this.label,
     required this.selected,
     required this.onTap,
-    this.badge,
+    this.showDot = false,
   });
 
   final IconData icon;
+  final IconData selectedIcon;
   final String label;
   final bool selected;
   final VoidCallback onTap;
-  final String? badge;
+  final bool showDot;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return Material(
-      color: selected ? c.goldSoft : Colors.transparent,
-      borderRadius: BorderRadius.circular(12),
+      color: selected ? c.accentSoft : Colors.transparent,
+      borderRadius: BorderRadius.circular(18),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-          child: Row(
+        borderRadius: BorderRadius.circular(18),
+        child: SizedBox(
+          width: 64,
+          height: 58,
+          child: Stack(
+            alignment: Alignment.center,
             children: [
-              Icon(
-                icon,
-                size: 19,
-                color: selected ? c.gold : c.textSecondary,
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    color: selected ? c.gold : c.textPrimary,
+              Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    selected ? selectedIcon : icon,
+                    size: 22,
+                    color: selected ? c.accent : c.textSecondary,
                   ),
-                ),
-              ),
-              if (badge != null)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: c.goldSoft,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    badge!,
+                  const SizedBox(height: 3),
+                  Text(
+                    label,
                     style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      color: c.gold,
+                      fontSize: 11.5,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: selected ? c.accent : c.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+              if (showDot)
+                Positioned(
+                  top: 8,
+                  right: 14,
+                  child: Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: c.accent,
+                      shape: BoxShape.circle,
                     ),
                   ),
                 ),

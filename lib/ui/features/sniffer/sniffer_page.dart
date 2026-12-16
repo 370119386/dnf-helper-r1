@@ -208,43 +208,30 @@ class _SnifferPageState extends State<SnifferPage> {
         // Portal directory view
         return LayoutBuilder(
           builder: (context, constraints) {
-            final pad = constraints.maxWidth >= 600 ? 20.0 : 14.0;
+            final isCompact = constraints.maxWidth < 600;
+            final pad = isCompact ? 16.0 : 28.0;
             return CustomScrollView(
               slivers: [
                 SliverPadding(
-                  padding: EdgeInsets.all(pad),
-                  sliver: SliverList(
-                    delegate: SliverChildListDelegate([
-                      Container(
-                        padding: EdgeInsets.all(
-                          constraints.maxWidth >= 600 ? 20 : 16,
-                        ),
-                        decoration: BoxDecoration(
-                          color: c.surface,
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: c.border),
-                        ),
+                  padding: EdgeInsets.fromLTRB(pad, isCompact ? 12 : 22, pad, 0),
+                  sliver: SliverToBoxAdapter(
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1180),
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Row(
                               children: [
-                                Icon(
-                                  Icons.radar_rounded,
-                                  size: 20,
-                                  color: c.gold,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    '活动抓包采集器',
-                                    style: TextStyle(
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w700,
-                                      color: c.textPrimary,
-                                    ),
+                                Text(
+                                  '活动采集',
+                                  style: TextStyle(
+                                    fontSize: isCompact ? 20 : 23,
+                                    fontWeight: FontWeight.w700,
+                                    color: c.textPrimary,
                                   ),
                                 ),
+                                const Spacer(),
                                 if (capturedCount > 0)
                                   FilledButton.tonalIcon(
                                     onPressed: _openCapturedDrawer,
@@ -252,146 +239,186 @@ class _SnifferPageState extends State<SnifferPage> {
                                       Icons.checklist_rounded,
                                       size: 16,
                                     ),
-                                    label: Text('查看已捕获 ($capturedCount)'),
+                                    label: Text('已捕获 $capturedCount 条'),
                                   ),
                               ],
                             ),
-                            const SizedBox(height: 6),
-                            Text(
-                              '在内置浏览器打开任意 DNF 官网活动页并点击领奖按钮，自动拦截 AMS / IDE / 心悦接口并一键保存为可复用规则。',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: c.textSecondary,
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: _urlCtrl,
-                                    onSubmitted: (v) => _openUrl(v),
-                                    decoration: const InputDecoration(
-                                      hintText:
-                                          '粘贴任意 DNF 活动网址，例如 https://dnf.qq.com/cp/...',
-                                      prefixIcon: Icon(
-                                        Icons.link_rounded,
-                                        size: 18,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                FilledButton.icon(
-                                  onPressed: () => _openUrl(_urlCtrl.text),
-                                  icon: const Icon(
-                                    Icons.open_in_browser_rounded,
-                                    size: 17,
-                                  ),
-                                  label: const Text('打开采集'),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      Text(
-                        '官方常用活动直达',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: c.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                    ]),
-                  ),
-                ),
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(pad, 0, pad, 24),
-                  sliver: SliverGrid(
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                      maxCrossAxisExtent: 340,
-                      mainAxisSpacing: 10,
-                      crossAxisSpacing: 10,
-                      mainAxisExtent: 112,
-                    ),
-                    delegate: SliverChildBuilderDelegate(
-                      (context, idx) {
-                        final portal = kDnfPresetPortals[idx];
-                        return Material(
-                          color: c.surface,
-                          borderRadius: BorderRadius.circular(14),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(14),
-                            onTap: () =>
-                                _openUrl(portal.url, portalName: portal.name),
-                            child: Container(
-                              padding: const EdgeInsets.all(14),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: c.border),
-                              ),
+                            const SizedBox(height: 16),
+                            SoftCard(
+                              radius: 20,
+                              padding: EdgeInsets.all(isCompact ? 16 : 20),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Row(
                                     children: [
+                                      Container(
+                                        width: 40,
+                                        height: 40,
+                                        decoration: BoxDecoration(
+                                          color: c.accentSoft,
+                                          borderRadius:
+                                              BorderRadius.circular(13),
+                                        ),
+                                        child: Icon(
+                                          Icons.radar_rounded,
+                                          size: 20,
+                                          color: c.accent,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
                                       Expanded(
-                                        child: Text(
-                                          portal.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: c.textPrimary,
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              '内置抓包浏览器',
+                                              style: TextStyle(
+                                                fontSize: 15.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: c.textPrimary,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              '打开活动页并点击领奖按钮，自动拦截 AMS / IDE / 心悦接口生成一键规则',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: c.textSecondary,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 14),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          controller: _urlCtrl,
+                                          onSubmitted: (v) => _openUrl(v),
+                                          decoration: const InputDecoration(
+                                            hintText:
+                                                '粘贴任意 DNF 活动网址，例如 https://dnf.qq.com/cp/...',
+                                            prefixIcon: Icon(
+                                              Icons.link_rounded,
+                                              size: 18,
+                                            ),
                                           ),
                                         ),
                                       ),
-                                      const SizedBox(width: 6),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 7,
-                                          vertical: 2,
+                                      const SizedBox(width: 10),
+                                      FilledButton.icon(
+                                        onPressed: () =>
+                                            _openUrl(_urlCtrl.text),
+                                        icon: const Icon(
+                                          Icons.open_in_browser_rounded,
+                                          size: 17,
                                         ),
-                                        decoration: BoxDecoration(
-                                          color: c.surfaceElevated,
-                                          borderRadius:
-                                              BorderRadius.circular(6),
-                                        ),
+                                        label: const Text('打开采集'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 22),
+                            Text(
+                              '官方常用活动直达',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: c.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            GridView.builder(
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              itemCount: kDnfPresetPortals.length,
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: constraints.maxWidth >= 980
+                                    ? 3
+                                    : (constraints.maxWidth >= 560 ? 2 : 1),
+                                mainAxisSpacing: 12,
+                                crossAxisSpacing: 12,
+                                mainAxisExtent: 112,
+                              ),
+                              itemBuilder: (context, idx) {
+                                final portal = kDnfPresetPortals[idx];
+                                return SoftCard(
+                                  radius: 20,
+                                  padding: const EdgeInsets.all(15),
+                                  onTap: () => _openUrl(
+                                    portal.url,
+                                    portalName: portal.name,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              portal.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w600,
+                                                color: c.textPrimary,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 3,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: c.accentSoft,
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                            ),
+                                            child: Text(
+                                              portal.category,
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                                color: c.accent,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Expanded(
                                         child: Text(
-                                          portal.category,
+                                          portal.description,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
-                                            fontSize: 10.5,
+                                            fontSize: 12,
+                                            height: 1.4,
                                             color: c.textSecondary,
                                           ),
                                         ),
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 6),
-                                  Expanded(
-                                    child: Text(
-                                      portal.description,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        height: 1.35,
-                                        color: c.textSecondary,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                );
+                              },
                             ),
-                          ),
-                        );
-                      },
-                      childCount: kDnfPresetPortals.length,
+                            const SizedBox(height: 24),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),

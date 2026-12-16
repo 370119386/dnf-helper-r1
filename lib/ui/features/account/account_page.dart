@@ -287,24 +287,29 @@ class _AccountPageState extends State<AccountPage> {
         return LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= 720;
-            final pad = wide ? 22.0 : 14.0;
+            final pad = wide ? 28.0 : 16.0;
 
             return SingleChildScrollView(
-              padding: EdgeInsets.all(pad),
+              padding: EdgeInsets.fromLTRB(pad, wide ? 22 : 12, pad, 28),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 900),
+                  constraints: const BoxConstraints(maxWidth: 920),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // 1. Account Hero Card
-                      Container(
-                        padding: EdgeInsets.all(wide ? 20 : 16),
-                        decoration: BoxDecoration(
-                          color: c.surface,
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: c.border),
+                      Text(
+                        '我的与设置',
+                        style: TextStyle(
+                          fontSize: wide ? 23 : 20,
+                          fontWeight: FontWeight.w700,
+                          color: c.textPrimary,
                         ),
+                      ),
+                      const SizedBox(height: 16),
+                      // 1. Account Hero Card
+                      SoftCard(
+                        radius: 20,
+                        padding: EdgeInsets.all(wide ? 22 : 16),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -476,13 +481,9 @@ class _AccountPageState extends State<AccountPage> {
                       const SizedBox(height: 16),
 
                       // 2. Server & Role Selector Card
-                      Container(
-                        padding: EdgeInsets.all(wide ? 20 : 16),
-                        decoration: BoxDecoration(
-                          color: c.surface,
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: c.border),
-                        ),
+                      SoftCard(
+                        radius: 20,
+                        padding: EdgeInsets.all(wide ? 22 : 16),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -680,13 +681,9 @@ class _AccountPageState extends State<AccountPage> {
                       const SizedBox(height: 16),
 
                       // 3. Appearance & Settings Card
-                      Container(
-                        padding: EdgeInsets.all(wide ? 20 : 16),
-                        decoration: BoxDecoration(
-                          color: c.surface,
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: c.border),
-                        ),
+                      SoftCard(
+                        radius: 20,
+                        padding: EdgeInsets.all(wide ? 22 : 16),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -730,15 +727,15 @@ class _AccountPageState extends State<AccountPage> {
                                 SegmentedButton<String>(
                                   segments: const [
                                     ButtonSegment(
-                                      value: 'dark',
-                                      label: Text('暗黑'),
-                                      icon: Icon(Icons.dark_mode_outlined,
+                                      value: 'light',
+                                      label: Text('鸿蒙浅色'),
+                                      icon: Icon(Icons.light_mode_outlined,
                                           size: 16),
                                     ),
                                     ButtonSegment(
-                                      value: 'light',
-                                      label: Text('浅色'),
-                                      icon: Icon(Icons.light_mode_outlined,
+                                      value: 'dark',
+                                      label: Text('护眼夜色'),
+                                      icon: Icon(Icons.dark_mode_outlined,
                                           size: 16),
                                     ),
                                     ButtonSegment(
@@ -763,7 +760,6 @@ class _AccountPageState extends State<AccountPage> {
                             const SizedBox(height: 12),
                             SwitchListTile(
                               contentPadding: EdgeInsets.zero,
-                              activeThumbColor: c.gold,
                               title: Text(
                                 '登录态失效时跳过当前活动剩余步骤',
                                 style: TextStyle(
@@ -789,12 +785,9 @@ class _AccountPageState extends State<AccountPage> {
                       const SizedBox(height: 16),
 
                       // 4. Collapsible Advanced Diagnostics (keeps UI super clean!)
-                      Container(
-                        decoration: BoxDecoration(
-                          color: c.surface,
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: c.border),
-                        ),
+                      SoftCard(
+                        radius: 20,
+                        padding: EdgeInsets.zero,
                         child: ExpansionTile(
                           shape: const Border(),
                           collapsedShape: const Border(),

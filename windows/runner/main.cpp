@@ -26,8 +26,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
-  Win32Window::Size size(1220, 760);
-  if (!window.Create(L"DNF 领奖助手", origin, size)) {
+  Win32Window::Size size(1180, 760);
+  if (!window.Create(L"DNF \u9886\u5956\u52a9\u624b", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
