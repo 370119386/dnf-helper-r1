@@ -6,6 +6,11 @@ on:
       - main
     tags:
       - 'v*'
+    paths-ignore:
+      - 'README.md'
+      - 'LICENSE'
+      - 'docs/**'
+      - 'cloud/**'
   workflow_dispatch:
 
 permissions:
@@ -45,11 +50,54 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
+
+      - name: Configure Gradle Maven Central mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat <<'EOF' > ~/.gradle/init.d/maven-mirror.init.gradle.kts
+          val mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2/"
+
+          beforeSettings {
+              pluginManagement {
+                  repositories {
+                      maven {
+                          name = "GoogleMavenCentralMirror"
+                          url = uri(mirrorUrl)
+                      }
+                      google()
+                      gradlePluginPortal()
+                      mavenCentral()
+                  }
+              }
+              dependencyResolutionManagement {
+                  repositories {
+                      maven {
+                          name = "GoogleMavenCentralMirror"
+                          url = uri(mirrorUrl)
+                      }
+                  }
+              }
+          }
+
+          allprojects {
+              buildscript {
+                  repositories {
+                      maven {
+                          name = "GoogleMavenCentralMirror"
+                          url = uri(mirrorUrl)
+                      }
+                  }
+              }
+          }
+          EOF
 
       - name: Build Android Release APK
         run: |
