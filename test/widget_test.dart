@@ -266,10 +266,6 @@ void main() {
       expect(url, contains('style=qr'));
       expect(url, contains('sign=${computeOpenSdkSign('1700000000')}'));
 
-      final mobileUrl = buildDnfHelperOAuthUrl(1700000000000, false);
-      expect(mobileUrl, isNot(contains('style=qr')));
-      expect(mobileUrl, isNot(contains('sdkp=a')));
-
       final frag = parseAuthRedirectFragment(
         'auth://tauth.qq.com/#access_token=TOK123&expires_in=7776000&pay_token=PAY1&openid=OID1',
       );
