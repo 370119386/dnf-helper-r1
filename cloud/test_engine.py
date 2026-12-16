@@ -201,6 +201,10 @@ class ApiEndpointTests(unittest.TestCase):
             self.assertTrue(acc["hasIyuuToken"])
             self.assertIn("...", acc["iyuuTokenMasked"])
 
+            r_status = client.get("/api/status", headers=headers)
+            self.assertEqual(r_status.status_code, 200)
+            self.assertEqual(r_status.json()["pushEnabledHostedCount"], 1)
+
             r_set = client.put(
                 "/api/settings",
                 headers=headers,

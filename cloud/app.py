@@ -20,7 +20,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from engine import normalize_uin, now_shanghai_iso, run_activities_batch
-from iyuu import format_batch_report, group_reports_by_iyuu_token, send_iyuu_message
+from iyuu import (
+    format_batch_report,
+    group_reports_by_iyuu_token,
+    parse_iyuu_tokens,
+    send_iyuu_message,
+)
 from storage import (
     CloudStorage,
     mask_token,
@@ -66,6 +71,7 @@ class RunBody(BaseModel):
 
 
 class IyuuTestBody(BaseModel):
+    uin: Optional[str] = None
     token: Optional[str] = None
 
 
@@ -297,6 +303,7 @@ def create_app(data_dir: Optional[str] = None) -> FastAPI:
             "currentTarget": runtime.current_target,
             "hostedCount": len(accounts),
             "enabledHostedCount": sum(1 for a in accounts if a.get("enabled")),
+            "pushEnabledHostedCount": sum(1 for a in accounts if a.get("hasIyuuToken")),
             "activityCount": len(act_doc.get("activities") or []),
             "activityVersion": act_doc.get("version", 1),
             "activityUpdatedAt": act_doc.get("updatedAt"),
@@ -445,15 +452,47 @@ def create_app(data_dir: Optional[str] = None) -> FastAPI:
     @app.post("/api/iyuu/test", dependencies=[Depends(require_api_key)])
     async def test_iyuu(body: Optional[IyuuTestBody] = None) -> dict[str, Any]:
         cfg = runtime.storage.get_config()
-        token = (body.token.strip() if body and body.token else "") or str(cfg.get("iyuuToken") or "")
-        if not token:
-            raise HTTPException(status_code=400, detail="请先配置 IYUU Token")
-        res = await send_iyuu_message(
-            token,
-            "DNF领奖助手云端托管 · 测试通知",
-            f"IYUU 微信推送链路正常！\n\n- **服务器时间**：{now_shanghai_iso()} (UTC+8)\n- **定时触发**：{', '.join(cfg.get('scheduleTimes') or ['12:00'])}",
+        raw_tokens = ""
+        target_label = "自定义接收端"
+        if body and body.uin and body.uin.strip():
+            target_uin = body.uin.strip()
+            entry = runtime.storage.get_account_raw(target_uin)
+            if entry is None:
+                raise HTTPException(status_code=404, detail=f"未找到托管账号 {target_uin}")
+            raw_tokens = str(entry.get("iyuuToken") or "")
+            target_label = f"{entry.get('label') or target_uin} ({target_uin})"
+        elif body and body.token and body.token.strip():
+            raw_tokens = body.token.strip()
+
+        tokens = parse_iyuu_tokens(raw_tokens)
+        if not tokens:
+            raise HTTPException(
+                status_code=400,
+                detail="该账号未配置 IYUU Token（未填写则不推送）",
+            )
+
+        results = []
+        for tok in tokens:
+            r = await send_iyuu_message(
+                tok,
+                "DNF领奖助手云端托管 · 测试通知",
+                f"账号 **{target_label}** 的 IYUU 微信推送链路正常！\n\n"
+                f"- **服务器时间**：{now_shanghai_iso()} (UTC+8)\n"
+                f"- **定时触发**：{', '.join(cfg.get('scheduleTimes') or ['12:00'])}",
+            )
+            results.append(r)
+        ok_all = all(r.get("ok") for r in results)
+        msg = (
+            f"已成功向 {len(results)} 个接收 Token 发送测试通知"
+            if ok_all
+            else next((str(r.get("message") or "") for r in results if not r.get("ok")), "推送失败")
         )
-        return res
+        return {
+            "ok": ok_all,
+            "sentCount": len(results),
+            "statusCode": results[0].get("statusCode", 200) if results else 200,
+            "message": msg,
+        }
 
     @app.exception_handler(HTTPException)
     async def http_exception_handler(_request: Any, exc: HTTPException) -> JSONResponse:

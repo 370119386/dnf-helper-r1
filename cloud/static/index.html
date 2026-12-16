@@ -351,7 +351,7 @@
 
     <div class="tabs">
       <button class="tab-btn active" data-tab="accounts">托管账号</button>
-      <button class="tab-btn" data-tab="settings">定时、密钥与微信推送</button>
+      <button class="tab-btn" data-tab="settings">定时与系统设置</button>
       <button class="tab-btn" data-tab="activities">活动规则下发</button>
       <button class="tab-btn" data-tab="history">执行战报</button>
     </div>
@@ -389,19 +389,15 @@
       </div>
 
       <div class="card">
-        <strong style="font-size: 16px;">IYUU 微信推送与请求节奏</strong>
-        <div class="form-grid" style="margin-top: 14px;">
-          <div>
-            <label class="field-label" for="iyuuTokenInput">IYUU Token（留空表示保持原 Token 不变）</label>
-            <input id="iyuuTokenInput" class="input" type="password" placeholder="已配置时输入新 Token 可覆盖" />
-            <div class="muted" id="iyuuStatusHint" style="margin-top: 6px;"></div>
-          </div>
+        <strong style="font-size: 16px;">推送策略与请求节奏</strong>
+        <div class="muted" style="margin: 4px 0 12px;">IYUU Token 随每个托管账号独立配置（在客户端「设置服务器」或「托管账号 -> 推送Token」中填写，留空则该账号不推送）</div>
+        <div class="form-grid">
           <div>
             <label class="field-label" for="iyuuModeSelect">推送时机</label>
             <select id="iyuuModeSelect">
               <option value="always">每次执行后均推送战报</option>
               <option value="error_only">仅登录态过期或失败时告警</option>
-              <option value="off">关闭推送</option>
+              <option value="off">全部关闭推送</option>
             </select>
           </div>
           <div>
@@ -415,7 +411,6 @@
         </div>
         <div class="row" style="margin-top: 16px;">
           <button id="saveSettingsBtn" class="btn btn-primary">保存配置</button>
-          <button id="testIyuuBtn" class="btn btn-tonal">发送微信测试推送</button>
         </div>
       </div>
 
@@ -573,6 +568,7 @@
             </div>
             <div class="row">
               <button class="btn btn-outline" onclick="editAccountIyuu('${esc(a.uin)}')">推送Token</button>
+              ${a.hasIyuuToken ? `<button class="btn btn-outline" onclick="testAccountIyuu('${esc(a.uin)}')">测试推送</button>` : ''}
               <button class="btn btn-outline" onclick="toggleAccount('${esc(a.uin)}', ${!a.enabled})">
                 ${a.enabled ? '已启用' : '已暂停'}
               </button>
@@ -636,16 +632,13 @@
       $('statAccounts').textContent = `${statusData.enabledHostedCount} / ${statusData.hostedCount}`;
       $('statNextRun').textContent = statusData.nextRunTimes.length ? statusData.nextRunTimes.join(', ') : '未启用定时';
       $('statActivities').textContent = `${statusData.activityCount} 项 (v${statusData.activityVersion})`;
-      $('statStatus').innerHTML = `${statusData.isRunning ? '<span class="pill pill-warn">执行中</span>' : '<span class="pill pill-success">空闲待命</span>'} ${statusData.hasIyuuToken ? '<span class="pill pill-primary">微信推送已配</span>' : '<span class="pill pill-muted">未配推送</span>'}`;
+      $('statStatus').innerHTML = `${statusData.isRunning ? '<span class="pill pill-warn">执行中</span>' : '<span class="pill pill-success">空闲待命</span>'} <span class="pill pill-primary">已开推送 ${statusData.pushEnabledHostedCount ?? 0} 号</span>`;
 
       scheduleTimes = [...(statusData.scheduleTimes || ['12:00'])];
       $('scheduleEnabledChk').checked = !!statusData.scheduleEnabled;
       $('iyuuModeSelect').value = statusData.iyuuNotifyMode || 'always';
       $('minDelayInput').value = statusData.minDelayMs ?? 900;
       $('maxDelayInput').value = statusData.maxDelayMs ?? 1600;
-      $('iyuuStatusHint').textContent = statusData.hasIyuuToken
-        ? `当前 Token：${statusData.iyuuTokenMasked}`
-        : '当前未配置 IYUU Token';
       renderTimeTags();
 
       renderAccounts(accData.accounts || []);
@@ -672,6 +665,15 @@
       await api(`/accounts/${encodeURIComponent(uin)}`, { method: 'PATCH', body: { iyuuToken: next.trim() } });
       showToast(next.trim() ? `已更新账号 ${uin} 的 IYUU 推送 Token` : `已清空账号 ${uin} 的 IYUU Token（不推送）`);
       await refreshAll();
+    };
+
+    window.testAccountIyuu = async (uin) => {
+      try {
+        const res = await api('/iyuu/test', { method: 'POST', body: { uin } });
+        showToast(res.ok ? `账号 ${uin} 微信测试推送成功` : `推送失败：${res.message}`);
+      } catch (e) {
+        showToast(e.message || '测试推送失败');
+      }
     };
 
     window.runSingle = async (uin) => {
@@ -747,18 +749,9 @@
         minDelayMs: Number($('minDelayInput').value || 900),
         maxDelayMs: Number($('maxDelayInput').value || 1600),
       };
-      const tok = $('iyuuTokenInput').value.trim();
-      if (tok) payload.iyuuToken = tok;
       const res = await api('/settings', { method: 'PUT', body: payload });
-      $('iyuuTokenInput').value = '';
       showToast(res.message || '设置已保存');
       await refreshAll();
-    });
-
-    $('testIyuuBtn').addEventListener('click', async () => {
-      const tok = $('iyuuTokenInput').value.trim();
-      const res = await api('/iyuu/test', { method: 'POST', body: tok ? { token: tok } : {} });
-      showToast(res.ok ? '微信测试推送成功！请查收' : `推送失败：${res.message}`);
     });
 
     $('genKeyBtn').addEventListener('click', () => {
