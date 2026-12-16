@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -56,11 +57,18 @@ class QqLoginWebViewPage extends StatefulWidget {
 
 class _QqLoginWebViewPageState extends State<QqLoginWebViewPage> {
   InAppWebViewController? _webController;
+  WebViewEnvironment? _webViewEnv;
+  bool _envReady = !Platform.isWindows;
   double _progress = 0;
   bool _exchanging = false;
   bool _qrModalTriggered = false;
   String _statusTip = '';
   late final String _initialUrl;
+
+  static final RegExp _dualCallbackRe = RegExp(
+    r'^auth://tauth\.qq\.com',
+    caseSensitive: false,
+  );
 
   @override
   void initState() {
@@ -74,16 +82,22 @@ class _QqLoginWebViewPageState extends State<QqLoginWebViewPage> {
           : kDefaultQqConnectLoginUrl;
       _statusTip = '完成网页登录后，点击右上角「完成同步」即可保存 Cookie';
     }
-    _prepareWebViewCookies();
+    _prepareWebView();
   }
 
-  Future<void> _prepareWebViewCookies() async {
+  Future<void> _prepareWebView() async {
+    final env = await getSharedWebViewEnvironment();
     if (widget.mode == LoginFlowMode.webPortal) {
       await pushJarCookiesToWebView(
         widget.controller.cookieJar,
         targetUrl: _initialUrl,
       );
     }
+    if (!mounted) return;
+    setState(() {
+      _webViewEnv = env;
+      _envReady = true;
+    });
   }
 
   Future<void> _handleDualOAuthCallback(String urlStr) async {
@@ -100,6 +114,7 @@ class _QqLoginWebViewPageState extends State<QqLoginWebViewPage> {
       await pullWebViewCookiesToJar(
         widget.controller.cookieJar,
         extraUrls: [_initialUrl],
+        webViewController: _webController,
       );
       final res = await widget.controller.completeHelperOAuth(frag);
       if (!mounted) return;
@@ -127,6 +142,7 @@ class _QqLoginWebViewPageState extends State<QqLoginWebViewPage> {
           _initialUrl,
           if (currentUrl != null && currentUrl.startsWith('http')) currentUrl,
         ],
+        webViewController: _webController,
       );
       await widget.controller.refreshAuth();
       if (!mounted) return;
@@ -163,7 +179,16 @@ class _QqLoginWebViewPageState extends State<QqLoginWebViewPage> {
           IconButton(
             tooltip: '刷新页面',
             icon: const Icon(Icons.refresh_rounded, size: 20),
-            onPressed: () => _webController?.reload(),
+            onPressed: _exchanging
+                ? null
+                : () {
+                    final target = widget.mode == LoginFlowMode.dualQr
+                        ? buildDnfHelperOAuthUrl()
+                        : _initialUrl;
+                    _webController?.loadUrl(
+                      urlRequest: URLRequest(url: WebUri(target)),
+                    );
+                  },
           ),
           if (widget.mode == LoginFlowMode.webPortal)
             Padding(
@@ -212,110 +237,162 @@ class _QqLoginWebViewPageState extends State<QqLoginWebViewPage> {
             ),
           ),
           Expanded(
-            child: Stack(
-              children: [
-                InAppWebView(
-                  initialUrlRequest: URLRequest(url: WebUri(_initialUrl)),
-                  initialSettings: InAppWebViewSettings(
-                    javaScriptEnabled: true,
-                    domStorageEnabled: true,
-                    useShouldOverrideUrlLoading: true,
-                    thirdPartyCookiesEnabled: true,
-                    userAgent: widget.mode == LoginFlowMode.dualQr
-                        ? kAndroidWebViewUa
-                        : kDesktopChromeUa,
-                  ),
-                  onWebViewCreated: (ctrl) {
-                    _webController = ctrl;
-                  },
-                  onProgressChanged: (_, p) {
-                    if (mounted) setState(() => _progress = p / 100.0);
-                  },
-                  shouldOverrideUrlLoading: (ctrl, navAction) async {
-                    final target = navAction.request.url?.toString() ?? '';
-                    if (target.startsWith('http://localhost.ptlogin2.qq.com') ||
-                        target.startsWith('https://localhost.ptlogin2.qq.com')) {
-                      return NavigationActionPolicy.CANCEL;
-                    }
-                    if (widget.mode == LoginFlowMode.dualQr &&
-                        RegExp(r'^auth://tauth\.qq\.com', caseSensitive: false)
-                            .hasMatch(target)) {
-                      unawaited(_handleDualOAuthCallback(target));
-                      return NavigationActionPolicy.CANCEL;
-                    }
-                    return NavigationActionPolicy.ALLOW;
-                  },
-                  onReceivedError: (ctrl, req, err) {
-                    final target = req.url.toString();
-                    if (widget.mode == LoginFlowMode.dualQr &&
-                        RegExp(r'^auth://tauth\.qq\.com', caseSensitive: false)
-                            .hasMatch(target)) {
-                      unawaited(_handleDualOAuthCallback(target));
-                    }
-                  },
-                  onLoadStop: (ctrl, url) async {
-                    final currentUrl = url?.toString() ?? '';
-                    if (widget.mode == LoginFlowMode.webPortal &&
-                        !_qrModalTriggered &&
-                        currentUrl.contains('dnf.qq.com/cp/a20261102wegame')) {
-                      _qrModalTriggered = true;
-                      await Future<void>.delayed(
-                        const Duration(milliseconds: 800),
-                      );
-                      await ctrl.evaluateJavascript(
-                        source: '''
-                        (function(){
-                          try {
-                            if (window.Milo && typeof window.Milo.loginByQQConnect === 'function') {
-                              window.Milo.loginByQQConnect({
-                                appId: '101491592',
-                                scope: 'get_user_info',
-                                state: 'STATE',
-                                redirectUri: 'https://milo.qq.com/comm-htdocs/login/qc_redirect.html',
-                                sUrl: ''
-                              });
-                            } else if (window.ACT && window.ACT.fun && typeof window.ACT.fun.doLogin === 'function') {
-                              window.ACT.fun.doLogin();
-                            }
-                          } catch(e){}
-                        })();
-                      ''',
-                      );
-                    }
-                  },
-                ),
-                if (_exchanging)
-                  Container(
-                    color: Colors.black54,
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 24,
-                          vertical: 20,
+            child: !_envReady
+                ? Center(child: CircularProgressIndicator(color: c.accent))
+                : Stack(
+                    children: [
+                      InAppWebView(
+                        webViewEnvironment: _webViewEnv,
+                        initialSettings: InAppWebViewSettings(
+                          javaScriptEnabled: true,
+                          domStorageEnabled: true,
+                          useShouldOverrideUrlLoading: !Platform.isWindows,
+                          thirdPartyCookiesEnabled: true,
+                          userAgent: widget.mode == LoginFlowMode.dualQr
+                              ? kAndroidWebViewUa
+                              : kDesktopChromeUa,
                         ),
-                        decoration: BoxDecoration(
-                          color: c.surface,
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            CircularProgressIndicator(color: c.accent),
-                            const SizedBox(height: 14),
-                            Text(
-                              _statusTip,
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: c.textPrimary,
+                        onWebViewCreated: (ctrl) {
+                          _webController = ctrl;
+                          ctrl.loadUrl(
+                            urlRequest: URLRequest(url: WebUri(_initialUrl)),
+                          );
+                        },
+                        onProgressChanged: (_, p) {
+                          if (mounted) setState(() => _progress = p / 100.0);
+                        },
+                        onLaunchingExternalUriScheme: (ctrl, req) async {
+                          final target = req.uri.toString();
+                          if (widget.mode == LoginFlowMode.dualQr &&
+                              _dualCallbackRe.hasMatch(target)) {
+                            unawaited(_handleDualOAuthCallback(target));
+                          }
+                          return LaunchingExternalUriSchemeResponse(
+                            cancel: true,
+                          );
+                        },
+                        onLoadStart: (ctrl, url) {
+                          final target = url?.toString() ?? '';
+                          if (widget.mode == LoginFlowMode.dualQr &&
+                              _dualCallbackRe.hasMatch(target)) {
+                            unawaited(_handleDualOAuthCallback(target));
+                          }
+                        },
+                        onUpdateVisitedHistory: (ctrl, url, _) {
+                          final target = url?.toString() ?? '';
+                          if (widget.mode == LoginFlowMode.dualQr &&
+                              _dualCallbackRe.hasMatch(target)) {
+                            unawaited(_handleDualOAuthCallback(target));
+                          }
+                        },
+                        shouldOverrideUrlLoading: Platform.isWindows
+                            ? null
+                            : (ctrl, navAction) async {
+                                final target =
+                                    navAction.request.url?.toString() ?? '';
+                                if (target.startsWith(
+                                      'http://localhost.ptlogin2.qq.com',
+                                    ) ||
+                                    target.startsWith(
+                                      'https://localhost.ptlogin2.qq.com',
+                                    )) {
+                                  return NavigationActionPolicy.CANCEL;
+                                }
+                                if (widget.mode == LoginFlowMode.dualQr &&
+                                    _dualCallbackRe.hasMatch(target)) {
+                                  unawaited(_handleDualOAuthCallback(target));
+                                  return NavigationActionPolicy.CANCEL;
+                                }
+                                return NavigationActionPolicy.ALLOW;
+                              },
+                        onReceivedError: (ctrl, req, err) {
+                          final target = req.url.toString();
+                          if (widget.mode == LoginFlowMode.dualQr &&
+                              _dualCallbackRe.hasMatch(target)) {
+                            unawaited(_handleDualOAuthCallback(target));
+                            return;
+                          }
+                          if (target.contains('localhost.ptlogin2.qq.com') ||
+                              _exchanging) {
+                            return;
+                          }
+                          if ((req.isForMainFrame ?? true) && mounted) {
+                            setState(() {
+                              _statusTip =
+                                  '页面加载异常（${err.description}），请点击右上角刷新重试';
+                            });
+                          }
+                        },
+                        onLoadStop: (ctrl, url) async {
+                          final currentUrl = url?.toString() ?? '';
+                          if (widget.mode == LoginFlowMode.dualQr &&
+                              _dualCallbackRe.hasMatch(currentUrl)) {
+                            unawaited(_handleDualOAuthCallback(currentUrl));
+                            return;
+                          }
+                          if (widget.mode == LoginFlowMode.webPortal &&
+                              !_qrModalTriggered &&
+                              currentUrl.contains(
+                                'dnf.qq.com/cp/a20261102wegame',
+                              )) {
+                            _qrModalTriggered = true;
+                            await Future<void>.delayed(
+                              const Duration(milliseconds: 800),
+                            );
+                            await ctrl.evaluateJavascript(
+                              source: '''
+                              (function(){
+                                try {
+                                  if (window.Milo && typeof window.Milo.loginByQQConnect === 'function') {
+                                    window.Milo.loginByQQConnect({
+                                      appId: '101491592',
+                                      scope: 'get_user_info',
+                                      state: 'STATE',
+                                      redirectUri: 'https://milo.qq.com/comm-htdocs/login/qc_redirect.html',
+                                      sUrl: ''
+                                    });
+                                  } else if (window.ACT && window.ACT.fun && typeof window.ACT.fun.doLogin === 'function') {
+                                    window.ACT.fun.doLogin();
+                                  }
+                                } catch(e){}
+                              })();
+                            ''',
+                            );
+                          }
+                        },
+                      ),
+                      if (_exchanging)
+                        Container(
+                          color: Colors.black54,
+                          child: Center(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 24,
+                                vertical: 20,
+                              ),
+                              decoration: BoxDecoration(
+                                color: c.surface,
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  CircularProgressIndicator(color: c.accent),
+                                  const SizedBox(height: 14),
+                                  Text(
+                                    _statusTip,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: c.textPrimary,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ],
+                          ),
                         ),
-                      ),
-                    ),
+                    ],
                   ),
-              ],
-            ),
           ),
         ],
       ),

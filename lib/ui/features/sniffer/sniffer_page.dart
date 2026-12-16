@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -21,9 +22,22 @@ class SnifferPage extends StatefulWidget {
 class _SnifferPageState extends State<SnifferPage> {
   final TextEditingController _urlCtrl = TextEditingController();
   InAppWebViewController? _webCtrl;
+  WebViewEnvironment? _webViewEnv;
   String? _activeUrl;
   String _activePortalName = '';
   double _progress = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (Platform.isWindows) {
+      getSharedWebViewEnvironment().then((env) {
+        if (mounted && env != null) {
+          setState(() => _webViewEnv = env);
+        }
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -37,10 +51,13 @@ class _SnifferPageState extends State<SnifferPage> {
     if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
       trimmed = 'https://$trimmed';
     }
+    _webViewEnv ??= await getSharedWebViewEnvironment();
     await pushJarCookiesToWebView(
       widget.controller.cookieJar,
       targetUrl: trimmed,
+      webViewController: _webCtrl,
     );
+    if (!mounted) return;
     setState(() {
       _activeUrl = trimmed;
       _activePortalName = portalName;
@@ -56,6 +73,7 @@ class _SnifferPageState extends State<SnifferPage> {
       await pullWebViewCookiesToJar(
         widget.controller.cookieJar,
         extraUrls: [_activeUrl!],
+        webViewController: _webCtrl,
       );
       await widget.controller.refreshAuth();
     }
@@ -158,7 +176,7 @@ class _SnifferPageState extends State<SnifferPage> {
                 ),
               Expanded(
                 child: InAppWebView(
-                  initialUrlRequest: URLRequest(url: WebUri(_activeUrl!)),
+                  webViewEnvironment: _webViewEnv,
                   initialUserScripts: UnmodifiableListView([
                     UserScript(
                       source: kSnifferInterceptorJs,
@@ -168,6 +186,7 @@ class _SnifferPageState extends State<SnifferPage> {
                   initialSettings: InAppWebViewSettings(
                     javaScriptEnabled: true,
                     domStorageEnabled: true,
+                    useShouldOverrideUrlLoading: !Platform.isWindows,
                     thirdPartyCookiesEnabled: true,
                     userAgent: kDesktopChromeUa,
                   ),
@@ -185,6 +204,11 @@ class _SnifferPageState extends State<SnifferPage> {
                         return null;
                       },
                     );
+                    if (_activeUrl != null) {
+                      ctrl.loadUrl(
+                        urlRequest: URLRequest(url: WebUri(_activeUrl!)),
+                      );
+                    }
                   },
                   onProgressChanged: (_, p) {
                     if (mounted) setState(() => _progress = p / 100.0);
@@ -196,6 +220,7 @@ class _SnifferPageState extends State<SnifferPage> {
                       await pullWebViewCookiesToJar(
                         widget.controller.cookieJar,
                         extraUrls: [u],
+                        webViewController: ctrl,
                       );
                     }
                   },

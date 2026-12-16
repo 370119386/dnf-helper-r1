@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../data/services/cookie_jar_store.dart';
 
 const List<String> kTencentCookieSyncUrls = [
   'https://qq.com/',
+  'https://openmobile.qq.com/',
   'https://dnf.qq.com/',
   'https://graph.qq.com/',
   'https://ptlogin2.qq.com/',
@@ -18,12 +22,37 @@ const List<String> kTencentCookieSyncUrls = [
   'https://dzhu.qq.com/',
 ];
 
+WebViewEnvironment? _sharedWebViewEnv;
+Future<WebViewEnvironment?>? _sharedWebViewEnvFuture;
+
+/// Returns a persistent writable WebView2 environment on Windows (null on other platforms).
+Future<WebViewEnvironment?> getSharedWebViewEnvironment() {
+  if (!Platform.isWindows) return Future.value(null);
+  if (_sharedWebViewEnv != null) return Future.value(_sharedWebViewEnv);
+  return _sharedWebViewEnvFuture ??= () async {
+    try {
+      final supportDir = await getApplicationSupportDirectory();
+      final userDataDir =
+          '${supportDir.path}${Platform.pathSeparator}webview2_data';
+      final env = await WebViewEnvironment.create(
+        settings: WebViewEnvironmentSettings(userDataFolder: userDataDir),
+      );
+      _sharedWebViewEnv = env;
+      return env;
+    } catch (_) {
+      return null;
+    }
+  }();
+}
+
 /// Pulls cookies from the native WebView (Android WebView / Windows WebView2) into our Dart CookieJarStore.
 Future<int> pullWebViewCookiesToJar(
   CookieJarStore cookieJar, {
   List<String> extraUrls = const [],
+  InAppWebViewController? webViewController,
 }) async {
-  final manager = CookieManager.instance();
+  final env = await getSharedWebViewEnvironment();
+  final manager = CookieManager.instance(webViewEnvironment: env);
   final urls = <String>{...kTencentCookieSyncUrls, ...extraUrls};
   final sevenDaysLater =
       DateTime.now().millisecondsSinceEpoch ~/ 1000 + 7 * 24 * 3600;
@@ -32,7 +61,10 @@ Future<int> pullWebViewCookiesToJar(
   for (final urlStr in urls) {
     try {
       final webUri = WebUri(urlStr);
-      final cookies = await manager.getCookies(url: webUri);
+      final cookies = await manager.getCookies(
+        url: webUri,
+        webViewController: webViewController,
+      );
       final host = Uri.tryParse(urlStr)?.host ?? 'qq.com';
       for (final c in cookies) {
         final name = c.name;
@@ -73,8 +105,10 @@ Future<int> pullWebViewCookiesToJar(
 Future<void> pushJarCookiesToWebView(
   CookieJarStore cookieJar, {
   String? targetUrl,
+  InAppWebViewController? webViewController,
 }) async {
-  final manager = CookieManager.instance();
+  final env = await getSharedWebViewEnvironment();
+  final manager = CookieManager.instance(webViewEnvironment: env);
   final all = cookieJar.getAllCookies();
   for (final c in all) {
     try {
@@ -91,6 +125,7 @@ Future<void> pushJarCookiesToWebView(
         isHttpOnly: c.httpOnly,
         expiresDate:
             c.expiresAtEpochSec != null ? c.expiresAtEpochSec! * 1000 : null,
+        webViewController: webViewController,
       );
     } catch (_) {}
   }
@@ -107,6 +142,7 @@ Future<void> pushJarCookiesToWebView(
             name: key,
             value: v,
             path: '/',
+            webViewController: webViewController,
           );
         } catch (_) {}
       }
@@ -116,7 +152,8 @@ Future<void> pushJarCookiesToWebView(
 
 Future<void> clearAllWebViewCookies() async {
   try {
-    await CookieManager.instance().deleteAllCookies();
+    final env = await getSharedWebViewEnvironment();
+    await CookieManager.instance(webViewEnvironment: env).deleteAllCookies();
   } catch (_) {}
 }
 
