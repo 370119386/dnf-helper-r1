@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, status
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
@@ -35,6 +35,38 @@ logger = logging.getLogger("dnf-helper-cloud")
 
 TZ_SHANGHAI = ZoneInfo("Asia/Shanghai")
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+class HostingSyncBody(BaseModel):
+    account: dict[str, Any]
+    cookies: list[dict[str, Any]] = Field(default_factory=list)
+    enabled: bool = True
+    label: Optional[str] = None
+    iyuuToken: Optional[str] = None
+
+
+class AccountPatchBody(BaseModel):
+    enabled: Optional[bool] = None
+    label: Optional[str] = None
+    iyuuToken: Optional[str] = None
+
+
+class SettingsUpdateBody(BaseModel):
+    newApiKey: Optional[str] = None
+    scheduleEnabled: Optional[bool] = None
+    scheduleTimes: Optional[list[str]] = None
+    iyuuToken: Optional[str] = None
+    iyuuNotifyMode: Optional[str] = None
+    minDelayMs: Optional[int] = None
+    maxDelayMs: Optional[int] = None
+
+
+class RunBody(BaseModel):
+    uin: Optional[str] = None
+
+
+class IyuuTestBody(BaseModel):
+    token: Optional[str] = None
 
 
 class CloudRuntime:
@@ -222,35 +254,6 @@ def create_app(data_dir: Optional[str] = None) -> FastAPI:
             )
         return provided
 
-    # ---- Models ----
-
-    class HostingSyncBody(BaseModel):
-        account: dict[str, Any]
-        cookies: list[dict[str, Any]] = Field(default_factory=list)
-        enabled: bool = True
-        label: Optional[str] = None
-        iyuuToken: Optional[str] = None
-
-    class AccountPatchBody(BaseModel):
-        enabled: Optional[bool] = None
-        label: Optional[str] = None
-        iyuuToken: Optional[str] = None
-
-    class SettingsUpdateBody(BaseModel):
-        newApiKey: Optional[str] = None
-        scheduleEnabled: Optional[bool] = None
-        scheduleTimes: Optional[list[str]] = None
-        iyuuToken: Optional[str] = None
-        iyuuNotifyMode: Optional[str] = None
-        minDelayMs: Optional[int] = None
-        maxDelayMs: Optional[int] = None
-
-    class RunBody(BaseModel):
-        uin: Optional[str] = None
-
-    class IyuuTestBody(BaseModel):
-        token: Optional[str] = None
-
     # ---- Public Endpoints ----
 
     @app.get("/")
@@ -419,7 +422,7 @@ def create_app(data_dir: Optional[str] = None) -> FastAPI:
         }
 
     @app.put("/api/activities", dependencies=[Depends(require_api_key)])
-    async def put_activities(payload: Any) -> dict[str, Any]:
+    async def put_activities(payload: Any = Body(...)) -> dict[str, Any]:
         try:
             validated = validate_activities_payload(payload)
             doc = await runtime.storage.set_activities(validated, source="custom")
