@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 class AppColors extends ThemeExtension<AppColors> {
@@ -50,25 +49,25 @@ class AppColors extends ThemeExtension<AppColors> {
 
   /// 华为智慧生活 · 鸿蒙清蓝（默认浅色）
   static const light = AppColors(
-    canvas: Color(0xFFF1F3F5),
-    rail: Color(0xFFE9EDF2),
+    canvas: Color(0xFFF3F5F8),
+    rail: Color(0xFFEAEEF4),
     surface: Color(0xFFFFFFFF),
-    surfaceElevated: Color(0xFFF2F4F7),
-    border: Color(0x100F172A),
-    cardShadow: Color(0x0B0F172A),
+    surfaceElevated: Color(0xFFF1F4F9),
+    border: Color(0x140F172A),
+    cardShadow: Color(0x0A0F172A),
     textPrimary: Color(0xFF182431),
     textSecondary: Color(0xFF5A6674),
     textMuted: Color(0xFF8A95A3),
     accent: Color(0xFF0A59F7),
-    accentSoft: Color(0x180A59F7),
+    accentSoft: Color(0x160A59F7),
     success: Color(0xFF0FA968),
-    successSoft: Color(0x1A0FA968),
+    successSoft: Color(0x180FA968),
     info: Color(0xFF0A59F7),
-    infoSoft: Color(0x180A59F7),
+    infoSoft: Color(0x160A59F7),
     warn: Color(0xFFE68A00),
-    warnSoft: Color(0x1AE68A00),
+    warnSoft: Color(0x18E68A00),
     danger: Color(0xFFE53935),
-    dangerSoft: Color(0x1AE53935),
+    dangerSoft: Color(0x18E53935),
   );
 
   /// 柔暗护眼夜色（深色模式）
@@ -172,16 +171,13 @@ extension AppColorsContext on BuildContext {
 }
 
 class AppTheme {
-  static String? get _primaryFont =>
-      defaultTargetPlatform == TargetPlatform.windows
-          ? 'Microsoft YaHei UI'
-          : null;
+  static const String _primaryFont = 'MiSans';
 
   static const List<String> _fontFallback = [
-    'Microsoft YaHei UI',
-    'Microsoft YaHei',
+    'MiSans',
     'PingFang SC',
     'Noto Sans CJK SC',
+    'Microsoft YaHei UI',
     'sans-serif',
   ];
 
@@ -256,7 +252,7 @@ class AppTheme {
           return TextStyle(
             fontFamily: _primaryFont,
             fontFamilyFallback: _fontFallback,
-            fontSize: 11.5,
+            fontSize: 12,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
             color: selected ? c.accent : c.textSecondary,
           );
@@ -309,8 +305,8 @@ class AppTheme {
           textStyle: TextStyle(
             fontFamily: _primaryFont,
             fontFamilyFallback: _fontFallback,
-            fontSize: 13.5,
-            fontWeight: FontWeight.w600,
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
           ),
         ),
       ),
@@ -355,14 +351,16 @@ class AppTheme {
   }
 }
 
-/// 华为智慧生活 / 米家风格大圆角悬浮卡片
-class SoftCard extends StatelessWidget {
+/// 精致圆角悬浮卡片（含 1px 细腻描边与桌面端 Hover 微抬升动效）
+class SoftCard extends StatefulWidget {
   const SoftCard({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(16),
     this.radius = 20,
     this.color,
+    this.gradient,
+    this.borderColor,
     this.onTap,
   });
 
@@ -370,37 +368,83 @@ class SoftCard extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final double radius;
   final Color? color;
+  final Gradient? gradient;
+  final Color? borderColor;
   final VoidCallback? onTap;
+
+  @override
+  State<SoftCard> createState() => _SoftCardState();
+}
+
+class _SoftCardState extends State<SoftCard> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final bg = color ?? c.surface;
-    final box = Container(
+    final bg = widget.gradient == null ? (widget.color ?? c.surface) : null;
+    final interactive = widget.onTap != null;
+    final activeHover = interactive && _hovered;
+
+    final resolvedBorder = activeHover
+        ? c.accent.withValues(alpha: 0.34)
+        : (widget.borderColor ?? c.border);
+
+    final shadows = activeHover
+        ? [
+            BoxShadow(
+              color: c.accent.withValues(alpha: 0.09),
+              blurRadius: 20,
+              offset: const Offset(0, 8),
+            ),
+            BoxShadow(
+              color: c.cardShadow,
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ]
+        : [
+            BoxShadow(
+              color: c.cardShadow,
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+            ),
+          ];
+
+    final cardBody = AnimatedContainer(
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOut,
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(radius),
-        boxShadow: [
-          BoxShadow(
-            color: c.cardShadow,
-            blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        gradient: widget.gradient,
+        borderRadius: BorderRadius.circular(widget.radius),
+        border: Border.all(color: resolvedBorder, width: 1),
+        boxShadow: shadows,
       ),
-      child: onTap == null
-          ? Padding(padding: padding, child: child)
-          : Material(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(radius),
-              child: InkWell(
-                onTap: onTap,
-                borderRadius: BorderRadius.circular(radius),
-                child: Padding(padding: padding, child: child),
-              ),
-            ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(widget.radius),
+        child: Material(
+          color: Colors.transparent,
+          child: widget.onTap == null
+              ? Padding(padding: widget.padding, child: widget.child)
+              : InkWell(
+                  onTap: widget.onTap,
+                  borderRadius: BorderRadius.circular(widget.radius),
+                  hoverColor: c.accent.withValues(alpha: 0.025),
+                  splashColor: c.accent.withValues(alpha: 0.06),
+                  child: Padding(padding: widget.padding, child: widget.child),
+                ),
+        ),
+      ),
     );
-    return box;
+
+    if (!interactive) return cardBody;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: cardBody,
+    );
   }
 }
 
@@ -438,9 +482,10 @@ class StatusPill extends StatelessWidget {
           Text(
             label,
             style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
               color: color,
+              height: 1.25,
             ),
           ),
         ],

@@ -785,12 +785,13 @@ class _HomeTopHeader extends StatelessWidget {
               if (!isCompact)
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
-                    vertical: 5,
+                    horizontal: 12,
+                    vertical: 6,
                   ),
                   decoration: BoxDecoration(
                     color: c.surface,
                     borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: c.border, width: 1),
                     boxShadow: [
                       BoxShadow(
                         color: c.cardShadow,
@@ -817,6 +818,7 @@ class _HomeTopHeader extends StatelessWidget {
                             : '$areaLabel · 已启用 $enabledCount 项活动',
                         style: TextStyle(
                           fontSize: 12,
+                          fontWeight: FontWeight.w500,
                           color: c.textSecondary,
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
@@ -844,6 +846,7 @@ class _HomeTopHeader extends StatelessWidget {
               ),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: c.border, width: 1),
                 boxShadow: [
                   BoxShadow(
                     color: c.cardShadow,
@@ -994,7 +997,16 @@ class _ScenarioCardsRow extends StatelessWidget {
         : null;
 
     final primaryCard = SoftCard(
-      color: c.accent,
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          Color(0xFF2171FF),
+          Color(0xFF0A59F7),
+          Color(0xFF0648D6),
+        ],
+      ),
+      borderColor: Colors.white.withValues(alpha: 0.16),
       radius: 20,
       padding: EdgeInsets.symmetric(
         horizontal: isCompact ? 16 : 20,
@@ -1010,8 +1022,11 @@ class _ScenarioCardsRow extends StatelessWidget {
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.2),
+                  color: Colors.white.withValues(alpha: 0.18),
                   borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.14),
+                  ),
                 ),
                 alignment: Alignment.center,
                 child: running
@@ -1039,9 +1054,10 @@ class _ScenarioCardsRow extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
                         color: Colors.white,
+                        height: 1.3,
                       ),
                     ),
                     const SizedBox(height: 3),
@@ -1053,7 +1069,9 @@ class _ScenarioCardsRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12,
-                        color: Colors.white.withValues(alpha: 0.86),
+                        fontWeight: FontWeight.w400,
+                        color: Colors.white.withValues(alpha: 0.88),
+                        height: 1.35,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
@@ -1063,7 +1081,7 @@ class _ScenarioCardsRow extends StatelessWidget {
               const SizedBox(width: 10),
               Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 13,
+                  horizontal: 14,
                   vertical: 7,
                 ),
                 decoration: BoxDecoration(
@@ -1074,7 +1092,7 @@ class _ScenarioCardsRow extends StatelessWidget {
                   running ? '停止' : '开始',
                   style: const TextStyle(
                     fontSize: 12,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                     color: Colors.white,
                   ),
                 ),
@@ -1153,9 +1171,10 @@ class _ScenarioCardsRow extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
                     color: c.textPrimary,
+                    height: 1.3,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -1269,8 +1288,26 @@ _ChannelVisual _channelVisualFor(ActivityConfig a) {
   );
 }
 
-/// 华为智慧生活 / 米家标志性智能磁贴卡片
-class _ActivityTile extends StatelessWidget {
+({String title, String? badge, bool isExpiring}) _splitActivityTitle(String raw) {
+  final m = RegExp(r'^(.*?)\s*[（(]([^（）()]+)[）)]\s*$').firstMatch(raw.trim());
+  if (m == null) {
+    return (title: raw.trim(), badge: null, isExpiring: false);
+  }
+  final cleanTitle = m.group(1)!.trim();
+  final rawBadge = m.group(2)!.trim();
+  if (cleanTitle.isEmpty || rawBadge.length > 10) {
+    return (title: raw.trim(), badge: null, isExpiring: false);
+  }
+  final expiring = rawBadge.contains('止') || RegExp(r'\d+\.\d+').hasMatch(rawBadge);
+  final displayBadge = rawBadge.replaceFirstMapped(
+    RegExp(r'(\d+\.\d+)\s*止'),
+    (g) => '${g.group(1)} 止',
+  );
+  return (title: cleanTitle, badge: displayBadge, isExpiring: expiring);
+}
+
+/// 精致磁贴卡片（独立截止时间标签 + 悬停按钮高亮）
+class _ActivityTile extends StatefulWidget {
   const _ActivityTile({
     required this.activity,
     required this.tileState,
@@ -1288,10 +1325,21 @@ class _ActivityTile extends StatelessWidget {
   final VoidCallback onTapAction;
 
   @override
+  State<_ActivityTile> createState() => _ActivityTileState();
+}
+
+class _ActivityTileState extends State<_ActivityTile> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final activity = widget.activity;
+    final tileState = widget.tileState;
+    final isCompact = widget.isCompact;
     final visual = _channelVisualFor(activity);
     final disabled = !activity.enabled;
+    final parsed = _splitActivityTitle(activity.name);
 
     final Color btnBg;
     final Color btnFg;
@@ -1323,8 +1371,8 @@ class _ActivityTile extends StatelessWidget {
         btnFg = c.textMuted;
         btnChild = Icon(Icons.power_settings_new_rounded, size: 17, color: btnFg);
       case _TileStatusKind.idle:
-        btnBg = c.surfaceElevated;
-        btnFg = c.textSecondary;
+        btnBg = _hovered ? c.accent : c.surfaceElevated;
+        btnFg = _hovered ? Colors.white : c.textSecondary;
         btnChild = Icon(Icons.play_arrow_rounded, size: 19, color: btnFg);
     }
 
@@ -1337,80 +1385,118 @@ class _ActivityTile extends StatelessWidget {
       _TileStatusKind.idle => c.textSecondary,
     };
 
-    return SoftCard(
-      radius: 20,
-      padding: EdgeInsets.all(isCompact ? 13 : 16),
-      onTap: onTapCard,
-      child: Opacity(
-        opacity: disabled ? 0.62 : 1.0,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: isCompact ? 38 : 42,
-                  height: isCompact ? 38 : 42,
-                  decoration: BoxDecoration(
-                    color: disabled ? c.surfaceElevated : visual.bg,
-                    borderRadius: BorderRadius.circular(13),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    visual.icon,
-                    size: isCompact ? 20 : 22,
-                    color: disabled ? c.textMuted : visual.color,
-                  ),
-                ),
-                const Spacer(),
-                Material(
-                  color: btnBg,
-                  shape: const CircleBorder(),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: anyRunning ? null : onTapAction,
-                    child: SizedBox(
-                      width: isCompact ? 34 : 36,
-                      height: isCompact ? 34 : 36,
-                      child: Center(child: btnChild),
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: SoftCard(
+        radius: 20,
+        padding: EdgeInsets.all(isCompact ? 14 : 16),
+        onTap: widget.onTapCard,
+        child: Opacity(
+          opacity: disabled ? 0.58 : 1.0,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Container(
+                    width: isCompact ? 38 : 40,
+                    height: isCompact ? 38 : 40,
+                    decoration: BoxDecoration(
+                      color: disabled ? c.surfaceElevated : visual.bg,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      visual.icon,
+                      size: 20,
+                      color: disabled ? c.textMuted : visual.color,
                     ),
                   ),
-                ),
-              ],
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  activity.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: isCompact ? 13.5 : 14.5,
-                    fontWeight: FontWeight.w600,
-                    color: c.textPrimary,
+                  if (parsed.badge != null && !isCompact) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: parsed.isExpiring
+                            ? c.warnSoft
+                            : c.surfaceElevated,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        parsed.badge!,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: parsed.isExpiring ? c.warn : c.textSecondary,
+                          height: 1.25,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ],
+                  const Spacer(),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    width: isCompact ? 34 : 36,
+                    height: isCompact ? 34 : 36,
+                    decoration: BoxDecoration(
+                      color: btnBg,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Material(
+                      color: Colors.transparent,
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: widget.anyRunning ? null : widget.onTapAction,
+                        child: Center(child: btnChild),
+                      ),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  tileState.subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: isCompact ? 11.5 : 12,
-                    fontWeight: tileState.kind == _TileStatusKind.done ||
-                            tileState.kind == _TileStatusKind.warn
-                        ? FontWeight.w600
-                        : FontWeight.w400,
-                    color: subColor,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    parsed.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: isCompact ? 14 : 15,
+                      fontWeight: FontWeight.w600,
+                      color: c.textPrimary,
+                      height: 1.35,
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ],
+                  const SizedBox(height: 3),
+                  Text(
+                    (isCompact && parsed.badge != null)
+                        ? '${parsed.badge!} · ${tileState.subtitle}'
+                        : tileState.subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: tileState.kind == _TileStatusKind.done ||
+                              tileState.kind == _TileStatusKind.warn
+                          ? FontWeight.w500
+                          : FontWeight.w400,
+                      color: subColor,
+                      height: 1.35,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
