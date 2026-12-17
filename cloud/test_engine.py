@@ -89,6 +89,13 @@ class EngineUnitTests(unittest.TestCase):
         raw_game = '{"ret":-1,"sMsg":"您今日尚未登录游戏，无法领取"}'
         self.assertEqual(parse_tencent_api_response(raw_game, 200).outcome, "not_qualified")
 
+        from engine import parse_loose_json
+        jsonp = 'try{miloJsonpCb_12345({"isLogin":1,"nickName":"Hero"});}catch(e){}'
+        obj = parse_loose_json(jsonp)
+        self.assertIsNotNone(obj)
+        self.assertEqual(obj["isLogin"], 1)
+        self.assertEqual(obj["nickName"], "Hero")
+
     def test_parse_dnf_role_result(self) -> None:
         sample = "var cb={retCode:0,msg:'ok',data:'result=0&msg=1|12345678 %E5%89%91%E9%AD%82 0 110|',checkparam:'cp1',md5str:'md1'};"
         res = parse_dnf_role_result(sample, "1")

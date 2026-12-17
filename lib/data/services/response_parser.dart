@@ -113,6 +113,16 @@ Map<String, dynamic>? parseLooseJson(String rawText) {
     if (parsed is Map<String, dynamic>) return parsed;
   } catch (_) {}
 
+  // Handle Tencent JSONP wrappers like: try{miloJsonpCb_12345({...});}catch(e){}
+  final jsonpMatch =
+      RegExp(r'[A-Za-z0-9_$]+\s*\(\s*(\{[\s\S]*\})\s*\)').firstMatch(trimmed);
+  if (jsonpMatch != null) {
+    try {
+      final parsed = jsonDecode(jsonpMatch.group(1)!);
+      if (parsed is Map<String, dynamic>) return parsed;
+    } catch (_) {}
+  }
+
   final firstBrace = trimmed.indexOf('{');
   final lastBrace = trimmed.lastIndexOf('}');
   if (firstBrace >= 0 && lastBrace > firstBrace) {

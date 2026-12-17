@@ -12,6 +12,7 @@ import 'cookie_jar_store.dart';
 import 'direct_http_client.dart';
 import 'file_logger.dart';
 import 'gtk_utils.dart';
+import 'response_parser.dart';
 
 const String kDnfHelperAppId = '1105742785';
 const String kDnfHelperVersionCode = '2104150001';
@@ -191,24 +192,13 @@ class AuthService {
         method: 'GET',
         headers: const {'Referer': 'https://dnf.qq.com/'},
       );
-      final text = res.textUtf8();
-      final start = text.indexOf('{');
-      final end = text.lastIndexOf('}');
-      if (start < 0 || end <= start) {
+      final parsed = parseLooseJson(res.textUtf8());
+      if (parsed == null) {
         return (
           nickName: null,
           face: null,
           state: ChannelAuthState.unknown,
           message: '官网登录态响应异常，暂无法确认',
-        );
-      }
-      final parsed = jsonDecode(text.substring(start, end + 1));
-      if (parsed is! Map<String, dynamic>) {
-        return (
-          nickName: null,
-          face: null,
-          state: ChannelAuthState.unknown,
-          message: '官网登录态解析失败，暂无法确认',
         );
       }
       final valid = parsed['isLogin']?.toString() == '1';
@@ -256,20 +246,11 @@ class AuthService {
         method: 'GET',
         headers: const {'Referer': 'https://dnf.qq.com/'},
       );
-      final text = res.textUtf8();
-      final start = text.indexOf('{');
-      final end = text.lastIndexOf('}');
-      if (start < 0 || end <= start) {
+      final parsed = parseLooseJson(res.textUtf8());
+      if (parsed == null) {
         return (
           state: ChannelAuthState.unknown,
           message: '官网登录态响应异常，暂无法确认',
-        );
-      }
-      final parsed = jsonDecode(text.substring(start, end + 1));
-      if (parsed is! Map<String, dynamic>) {
-        return (
-          state: ChannelAuthState.unknown,
-          message: '官网登录态解析失败，暂无法确认',
         );
       }
       final valid = parsed['isLogin']?.toString() == '1';

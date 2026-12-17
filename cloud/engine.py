@@ -463,6 +463,16 @@ def parse_loose_json(raw_text: str) -> Optional[dict[str, Any]]:
     except Exception:
         pass
 
+    # Handle Tencent JSONP wrappers like: try{miloJsonpCb_12345({...});}catch(e){}
+    jsonp_match = re.search(r"[A-Za-z0-9_$]+\s*\(\s*(\{[\s\S]*\})\s*\)", trimmed)
+    if jsonp_match:
+        try:
+            parsed = json.loads(jsonp_match.group(1))
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+
     first = trimmed.find("{")
     last = trimmed.rfind("}")
     if first >= 0 and last > first:
