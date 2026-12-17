@@ -639,10 +639,10 @@ List<ActivityConfig> createBuiltinActivities(String now) {
     ActivityConfig(
       id: 'live-dnf-daoju-judou',
       name: 'DNF 道聚城每日聚豆签到 (长期)',
-      description: '道聚城网页每日签到领取聚豆（若提示未登录请在账号页同步道聚城域）。',
+      description: '可选活动：老版道聚城接口需传统 QQ skey 登录态（默认关闭，不影响主通道领奖）。',
       category: '道聚城',
       url: 'https://daoju.qq.com/mall/judou.shtml?sBizCode=dnf',
-      enabled: true,
+      enabled: false,
       createdAt: now,
       updatedAt: now,
       steps: const [

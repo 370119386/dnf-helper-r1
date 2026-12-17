@@ -96,18 +96,6 @@ class _AccountPageState extends State<AccountPage> {
     }
   }
 
-  Future<void> _openWebPortalLogin({String? url, String? title}) async {
-    final msg = await QqLoginWebViewPage.open(
-      context,
-      controller: widget.controller,
-      mode: LoginFlowMode.webPortal,
-      customUrl: url,
-      title: title,
-    );
-    if (!mounted || msg == null) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-  }
-
   Future<void> _handleScanAll() async {
     final res = await widget.controller.scanAllServers();
     if (!mounted || res == null) return;
@@ -254,7 +242,13 @@ class _AccountPageState extends State<AccountPage> {
         _syncSelectionsFromController();
         final auth = ctrl.auth;
         final loggedIn = auth?.loggedIn == true;
-        final hasHelper = auth?.hasHelperAuth == true;
+        final hasAnySession = loggedIn ||
+            (auth?.hasHelperAuth == true) ||
+            (auth?.hasAnyExpired == true) ||
+            (auth?.hasStoredHelperCreds == true) ||
+            ((auth?.cookieCount ?? 0) > 0);
+        final webState = auth?.webState ?? ChannelAuthState.none;
+        final helperState = auth?.helperState ?? ChannelAuthState.none;
         final regions = ctrl.regions;
 
         DnfRegionGroup? currentRegion;
@@ -327,7 +321,7 @@ class _AccountPageState extends State<AccountPage> {
                                         CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        loggedIn
+                                        hasAnySession
                                             ? (auth?.account.nickname ??
                                                 'QQ ${auth?.account.uin ?? ''}')
                                             : '未登录 QQ 账号',
@@ -343,30 +337,89 @@ class _AccountPageState extends State<AccountPage> {
                                         runSpacing: 6,
                                         children: [
                                           StatusPill(
-                                            label: loggedIn
-                                                ? '官网活动 · 已连接'
-                                                : '官网活动 · 未登录',
-                                            color:
-                                                loggedIn ? c.success : c.danger,
-                                            backgroundColor: loggedIn
-                                                ? c.successSoft
-                                                : c.dangerSoft,
-                                            icon: loggedIn
-                                                ? Icons.check_circle_rounded
-                                                : Icons.cancel_rounded,
+                                            label: switch (webState) {
+                                              ChannelAuthState.valid =>
+                                                '官网与心悦 · 在线',
+                                              ChannelAuthState.expired =>
+                                                '官网与心悦 · 已过期',
+                                              ChannelAuthState.unknown =>
+                                                '官网与心悦 · 待确认',
+                                              ChannelAuthState.none =>
+                                                '官网与心悦 · 未登录',
+                                            },
+                                            color: switch (webState) {
+                                              ChannelAuthState.valid =>
+                                                c.success,
+                                              ChannelAuthState.expired =>
+                                                c.danger,
+                                              ChannelAuthState.unknown =>
+                                                c.warn,
+                                              ChannelAuthState.none =>
+                                                c.textMuted,
+                                            },
+                                            backgroundColor: switch (webState) {
+                                              ChannelAuthState.valid =>
+                                                c.successSoft,
+                                              ChannelAuthState.expired =>
+                                                c.dangerSoft,
+                                              ChannelAuthState.unknown =>
+                                                c.warnSoft,
+                                              ChannelAuthState.none =>
+                                                c.surfaceElevated,
+                                            },
+                                            icon: switch (webState) {
+                                              ChannelAuthState.valid =>
+                                                Icons.check_circle_rounded,
+                                              ChannelAuthState.expired =>
+                                                Icons.error_rounded,
+                                              ChannelAuthState.unknown =>
+                                                Icons.help_outline_rounded,
+                                              ChannelAuthState.none =>
+                                                Icons.cancel_outlined,
+                                            },
                                           ),
                                           StatusPill(
-                                            label: hasHelper
-                                                ? 'DNF助手 · 已连接'
-                                                : 'DNF助手 · 未连接',
-                                            color:
-                                                hasHelper ? c.success : c.warn,
-                                            backgroundColor: hasHelper
-                                                ? c.successSoft
-                                                : c.warnSoft,
-                                            icon: hasHelper
-                                                ? Icons.verified_rounded
-                                                : Icons.info_outline_rounded,
+                                            label: switch (helperState) {
+                                              ChannelAuthState.valid =>
+                                                'DNF助手 · 在线',
+                                              ChannelAuthState.expired =>
+                                                'DNF助手 · 已过期',
+                                              ChannelAuthState.unknown =>
+                                                'DNF助手 · 待确认',
+                                              ChannelAuthState.none =>
+                                                'DNF助手 · 未登录',
+                                            },
+                                            color: switch (helperState) {
+                                              ChannelAuthState.valid =>
+                                                c.success,
+                                              ChannelAuthState.expired =>
+                                                c.danger,
+                                              ChannelAuthState.unknown =>
+                                                c.warn,
+                                              ChannelAuthState.none =>
+                                                c.textMuted,
+                                            },
+                                            backgroundColor:
+                                                switch (helperState) {
+                                              ChannelAuthState.valid =>
+                                                c.successSoft,
+                                              ChannelAuthState.expired =>
+                                                c.dangerSoft,
+                                              ChannelAuthState.unknown =>
+                                                c.warnSoft,
+                                              ChannelAuthState.none =>
+                                                c.surfaceElevated,
+                                            },
+                                            icon: switch (helperState) {
+                                              ChannelAuthState.valid =>
+                                                Icons.verified_rounded,
+                                              ChannelAuthState.expired =>
+                                                Icons.error_rounded,
+                                              ChannelAuthState.unknown =>
+                                                Icons.help_outline_rounded,
+                                              ChannelAuthState.none =>
+                                                Icons.info_outline_rounded,
+                                            },
                                           ),
                                         ],
                                       ),
@@ -393,16 +446,10 @@ class _AccountPageState extends State<AccountPage> {
                                   icon: const Icon(Icons.qr_code_rounded,
                                       size: 17),
                                   label: Text(
-                                    loggedIn
+                                    hasAnySession
                                         ? '重新一码双登'
-                                        : 'QQ 一码双登（官网+助手）',
+                                        : 'QQ 一码双登（官网+心悦+助手）',
                                   ),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: () => _openWebPortalLogin(),
-                                  icon: const Icon(Icons.language_rounded,
-                                      size: 16),
-                                  label: const Text('单独官网登录'),
                                 ),
                                 OutlinedButton.icon(
                                   onPressed: _refreshingAuth
@@ -412,9 +459,17 @@ class _AccountPageState extends State<AccountPage> {
                                             () => _refreshingAuth = true,
                                           );
                                           await ctrl.refreshAuth();
-                                          if (mounted) {
-                                            setState(
-                                              () => _refreshingAuth = false,
+                                          if (!mounted) return;
+                                          setState(
+                                            () => _refreshingAuth = false,
+                                          );
+                                          final msg = ctrl.auth?.message;
+                                          if (msg != null &&
+                                              msg.isNotEmpty &&
+                                              context.mounted) {
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              SnackBar(content: Text(msg)),
                                             );
                                           }
                                         },
@@ -429,9 +484,9 @@ class _AccountPageState extends State<AccountPage> {
                                         )
                                       : const Icon(Icons.refresh_rounded,
                                           size: 16),
-                                  label: const Text('检测状态'),
+                                  label: const Text('在线检测状态'),
                                 ),
-                                if (loggedIn)
+                                if (hasAnySession)
                                   OutlinedButton.icon(
                                     style: OutlinedButton.styleFrom(
                                       foregroundColor: c.danger,
@@ -806,7 +861,7 @@ class _AccountPageState extends State<AccountPage> {
                             color: c.textSecondary,
                           ),
                           title: Text(
-                            '高级凭据与子域 Cookie 诊断',
+                            '高级凭据（手动配置 DNF 助手）',
                             style: TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
@@ -814,7 +869,7 @@ class _AccountPageState extends State<AccountPage> {
                             ),
                           ),
                           subtitle: Text(
-                            '手动配置 DNF 助手 token、同步道聚城/心悦子域与查看实时 g_tk',
+                            '官网活动与心悦均自动复用「QQ 一码双登」，无需额外维护子域',
                             style: TextStyle(fontSize: 12, color: c.textMuted),
                           ),
                           children: [
@@ -848,77 +903,6 @@ class _AccountPageState extends State<AccountPage> {
                                 onPressed: _saveHelperAuth,
                                 icon: const Icon(Icons.save_outlined, size: 16),
                                 label: const Text('保存助手凭据'),
-                              ),
-                            ),
-                            const Divider(height: 24),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                OutlinedButton.icon(
-                                  onPressed: () => _openWebPortalLogin(
-                                    url: 'https://daoju.qq.com/dnf/',
-                                    title: '同步道聚城域登录态',
-                                  ),
-                                  icon: const Icon(Icons.language_rounded,
-                                      size: 15),
-                                  label: const Text('同步道聚城域'),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: () => _openWebPortalLogin(
-                                    url: 'https://xinyue.qq.com/',
-                                    title: '同步心悦域登录态',
-                                  ),
-                                  icon: const Icon(Icons.language_rounded,
-                                      size: 15),
-                                  label: const Text('同步心悦域'),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            ...(auth?.domains ?? const []).map(
-                              (d) => Container(
-                                margin: const EdgeInsets.only(bottom: 6),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 9,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: c.surfaceElevated,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        d.domain,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontFamily: 'monospace',
-                                          color: c.textPrimary,
-                                        ),
-                                      ),
-                                    ),
-                                    Text(
-                                      d.hasPSkey || d.hasSkey ? '已授权' : '未同步',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        color: (d.hasPSkey || d.hasSkey)
-                                            ? c.success
-                                            : c.textMuted,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Text(
-                                      d.gtk != null ? 'g_tk:${d.gtk}' : 'g_tk:-',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontFamily: 'monospace',
-                                        color: c.gold,
-                                      ),
-                                    ),
-                                  ],
-                                ),
                               ),
                             ),
                           ],

@@ -181,12 +181,19 @@ Future<RunSummary> runActivitiesBatch({
         );
 
         if (finalResult.outcome == StepOutcome.authExpired) {
-          authExpired = true;
+          final isLegacyDaoju = activity.id == 'live-dnf-daoju-judou' ||
+              (step.kind == StepKind.ams &&
+                  step.ams?.sServiceType.toLowerCase() == 'djc');
+          if (!isLegacyDaoju) {
+            authExpired = true;
+          }
           if (settings.stopOnAuthExpired) {
             emit(
               level: RunLogLevel.warn,
               activityName: activity.name,
-              message: '活动【${activity.name}】登录态失效，跳过该活动剩余步骤并继续其他独立通道活动。',
+              message: isLegacyDaoju
+                  ? '活动【${activity.name}】需老版道聚城传统 skey 登录态，已跳过（不影响主通道活动）。'
+                  : '活动【${activity.name}】登录态失效，跳过该活动剩余步骤并继续其他独立通道活动。',
             );
             break;
           }

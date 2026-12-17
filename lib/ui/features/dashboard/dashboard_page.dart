@@ -1097,10 +1097,24 @@ class _ScenarioCardsRow extends StatelessWidget {
       ),
     );
 
+    final authSnap = controller.auth;
     final authReady = loggedIn && hasHelper;
+    final anyExpired = authSnap?.hasAnyExpired == true;
     final authStatusText = authReady
-        ? 'QQ 官网 + DNF 助手均已在线'
-        : (loggedIn ? '官网已登 · 点击补登助手' : '未登录 · 点击扫码一键双登');
+        ? '官网/心悦 + DNF 助手均在线'
+        : (anyExpired
+            ? (authSnap!.isWebExpired && authSnap.isHelperExpired
+                ? '登录态已过期 · 点击重新扫码'
+                : (authSnap.isWebExpired
+                    ? '官网登录态已过期 · 点击重登'
+                    : 'DNF 助手已过期 · 点击重新扫码'))
+            : (loggedIn ? '官网在线 · 点击补登助手' : '未登录 · 点击扫码一键双登'));
+    final authAccent = authReady
+        ? c.success
+        : (anyExpired ? c.danger : c.warn);
+    final authSoft = authReady
+        ? c.successSoft
+        : (anyExpired ? c.dangerSoft : c.warnSoft);
 
     final authCard = SoftCard(
       radius: 20,
@@ -1115,15 +1129,17 @@ class _ScenarioCardsRow extends StatelessWidget {
             width: 44,
             height: 44,
             decoration: BoxDecoration(
-              color: authReady ? c.successSoft : c.warnSoft,
+              color: authSoft,
               borderRadius: BorderRadius.circular(14),
             ),
             alignment: Alignment.center,
             child: Icon(
               authReady
                   ? Icons.verified_user_rounded
-                  : Icons.qr_code_scanner_rounded,
-              color: authReady ? c.success : c.warn,
+                  : (anyExpired
+                      ? Icons.warning_amber_rounded
+                      : Icons.qr_code_scanner_rounded),
+              color: authAccent,
               size: 22,
             ),
           ),
@@ -1149,7 +1165,7 @@ class _ScenarioCardsRow extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12,
-                    color: authReady ? c.success : c.warn,
+                    color: authAccent,
                     fontWeight: FontWeight.w500,
                   ),
                 ),

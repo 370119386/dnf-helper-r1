@@ -2252,6 +2252,146 @@ def _level_from_outcome(outcome: str) -> str:
     return "error"
 
 
+async def probe_account_auth(
+    account: dict[str, Any],
+    cookies: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Actively probe both core auth channels online:
+    1) QQ Connect (official web + Xinyue Ceiba) via ams.game.qq.com/ams/userLoginSvr
+    2) DNF Assistant (Chronicle 4.0) via dzhu.qq.com/yoyo/dnf/getusertasklist
+    """
+    cookie_jar = CookieJar(cookies)
+    dnf_cookies = cookie_jar.get_cookies_map_for_url("https://dnf.qq.com/")
+    helper = account.get("helperAuth") if isinstance(account.get("helperAuth"), dict) else {}
+
+    openid = str(dnf_cookies.get("openid") or helper.get("openid") or "").strip()
+    access_token = str(dnf_cookies.get("access_token") or helper.get("accessToken") or "").strip()
+    acctype = str(dnf_cookies.get("acctype") or "qc").strip() or "qc"
+    appid = str(dnf_cookies.get("appid") or K_DNF_QQ_CONNECT_APP_ID).strip() or K_DNF_QQ_CONNECT_APP_ID
+    has_legacy_web = bool(pick_gtk_secret(dnf_cookies))
+
+    web_state = "none"
+    web_msg = "官网与心悦未登录"
+    helper_state = "none"
+    helper_msg = "DNF 助手未登录"
+
+    async def _probe_web(client: httpx.AsyncClient) -> tuple[str, str]:
+        if openid and access_token:
+            params = {
+                "callback": f"miloJsonpCb_{random.randint(10000, 99999)}",
+                "acctype": acctype,
+                "appid": appid,
+                "access_token": access_token,
+                "openid": openid,
+                "_": str(int(time.time() * 1000)),
+            }
+        elif has_legacy_web:
+            params = {
+                "callback": f"miloJsonpCb_{random.randint(10000, 99999)}",
+                "_": str(int(time.time() * 1000)),
+            }
+        else:
+            return "none", "官网与心悦未登录"
+
+        try:
+            url = f"https://ams.game.qq.com/ams/userLoginSvr?{urlencode(params)}"
+            res = await direct_fetch(
+                client,
+                cookie_jar,
+                url,
+                method="GET",
+                headers={"Referer": "https://dnf.qq.com/", "User-Agent": K_DEFAULT_UA},
+            )
+            parsed = parse_loose_json(res.text_utf8())
+            if not isinstance(parsed, dict):
+                return "unknown", "官网登录态响应异常，暂无法确认"
+            if str(parsed.get("isLogin") or "") == "1":
+                return "valid", "官网与心悦登录态有效"
+            return "expired", "官网与心悦登录态已过期，请在客户端重新「QQ 一码双登」"
+        except Exception:
+            return "unknown", "网络异常，暂无法在线校验官网登录态"
+
+    async def _probe_helper(client: httpx.AsyncClient) -> tuple[str, str]:
+        user_id = str(helper.get("userId") or "").strip()
+        token = str(helper.get("token") or "").strip()
+        if not user_id or not token:
+            return "none", "DNF 助手未登录"
+        try:
+            raw_uin = str(helper.get("uin") or account.get("uin") or "")
+            uin = raw_uin if re.fullmatch(r"\d{5,15}", raw_uin) else re.sub(r"^QC:", "", raw_uin, flags=re.IGNORECASE)
+            sub_game_id = str(helper.get("cGameId") or "").strip() or K_CHRONICLE_SUB_GAME_ID
+            s_role_id = str(account.get("roleId") or "").strip()
+            unique_role_id = str(helper.get("uniqueRoleId") or "").strip() or s_role_id
+            payload: dict[str, str] = {
+                "userId": user_id,
+                "gameId": K_CHRONICLE_GAME_ID,
+                "sPartition": str(account.get("areaId") or "").strip(),
+                "sRoleId": s_role_id,
+                "game_code": "dnf",
+                "token": token,
+                "uin": uin,
+                "uniqueRoleId": unique_role_id,
+                "openid": "",
+                "cGameId": sub_game_id,
+                "cCurrentGameId": sub_game_id,
+                "cSystem": "android",
+                "cClientVersionCode": K_CHRONICLE_VERSION_CODE,
+                "cClientVersionName": K_CHRONICLE_VERSION_NAME,
+                "cRand": str(int(time.time() * 1000)),
+                "tghappid": K_CHRONICLE_TGH_APP_ID,
+            }
+            if openid:
+                payload["appOpenid"] = openid
+            if access_token:
+                payload["accessToken"] = access_token
+            sig = sign_chronicle_request("POST", "/yoyo/dnf/getusertasklist", payload)
+            body = urlencode({**payload, "sig": sig})
+            res = await direct_fetch(
+                client,
+                cookie_jar,
+                "https://dzhu.qq.com/yoyo/dnf/getusertasklist",
+                method="POST",
+                headers={
+                    "Origin": "https://dzhu.qq.com",
+                    "Referer": "https://dzhu.qq.com/",
+                    "User-Agent": K_CHRONICLE_WEBVIEW_UA,
+                    "Clsq-Verify": build_clsq_verify_header(token, uin, user_id),
+                    "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                },
+                body=body,
+            )
+            decoded = parse_loose_json(res.text_utf8())
+            if not isinstance(decoded, dict):
+                return "unknown", "DNF 助手响应异常，暂无法确认"
+            code = _as_int(decoded.get("returnCode") if decoded.get("returnCode") is not None else decoded.get("result"))
+            msg = str(decoded.get("returnMsg") or decoded.get("msg") or "")
+            if code == 0:
+                return "valid", "DNF 助手登录态有效"
+            if code in (-30003, -30001, 10001, 401) or re.search(r"过期|失效|登录|token", msg, re.IGNORECASE):
+                return "expired", "DNF 助手登录态已过期（可能被手机端顶掉），请重新「QQ 一码双登」"
+            return "unknown", f"DNF 助手状态待确认（code={code}）"
+        except Exception:
+            return "unknown", "网络异常，暂无法在线校验 DNF 助手登录态"
+
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        (web_state, web_msg), (helper_state, helper_msg) = await asyncio.gather(
+            _probe_web(client),
+            _probe_helper(client),
+        )
+
+    return {
+        "webState": web_state,
+        "webValid": web_state == "valid",
+        "webMessage": web_msg,
+        "helperState": helper_state,
+        "helperValid": helper_state == "valid",
+        "helperMessage": helper_msg,
+        "checkedAt": now_shanghai_iso(),
+        "allValid": web_state == "valid" and helper_state == "valid",
+        "hasExpired": web_state == "expired" or helper_state == "expired",
+    }
+
+
 async def run_activities_batch(
     *,
     account: dict[str, Any],
@@ -2270,6 +2410,10 @@ async def run_activities_batch(
     all_rewards: list[str] = []
     logs: list[dict[str, str]] = []
     auth_expired = False
+    web_auth_expired = False
+    helper_auth_expired = False
+    web_ran = False
+    helper_ran = False
     auth_expired_activities: list[str] = []
 
     min_delay = int(settings.get("minDelayMs", 900))
@@ -2365,10 +2509,25 @@ async def run_activities_batch(
                         activity_name=act_name,
                         step_name=step_name,
                     )
+                    step_kind = str(step.get("kind") or "").lower()
+                    is_legacy_daoju = act_id == "live-dnf-daoju-judou" or (
+                        step_kind == "ams"
+                        and str((step.get("ams") or {}).get("sServiceType") or "").lower() == "djc"
+                    )
+                    if step_kind == "chronicle":
+                        helper_ran = True
+                    elif not is_legacy_daoju:
+                        web_ran = True
+
                     if final_res["outcome"] == "auth_expired":
-                        auth_expired = True
-                        if act_name and act_name not in auth_expired_activities:
-                            auth_expired_activities.append(act_name)
+                        if not is_legacy_daoju:
+                            auth_expired = True
+                            if step_kind == "chronicle":
+                                helper_auth_expired = True
+                            else:
+                                web_auth_expired = True
+                            if act_name and act_name not in auth_expired_activities:
+                                auth_expired_activities.append(act_name)
                         if stop_on_auth:
                             skipped = len(enabled_steps) - idx - 1
                             completed_steps += max(0, skipped)
@@ -2376,7 +2535,9 @@ async def run_activities_batch(
                                 on_progress(completed_steps, total_steps_planned, act_name, step_name)
                             emit(
                                 "warn",
-                                f"活动【{act_name}】登录态失效，跳过该活动剩余步骤并继续其他独立通道活动。",
+                                f"活动【{act_name}】需老版道聚城传统 skey 登录态，已跳过（不影响主通道活动）。"
+                                if is_legacy_daoju
+                                else f"活动【{act_name}】登录态失效，跳过该活动剩余步骤并继续其他独立通道活动。",
                                 activity_name=act_name,
                             )
                             break
@@ -2417,6 +2578,10 @@ async def run_activities_batch(
             1 for r in results if r["outcome"] in ("error", "rate_limited", "auth_expired")
         ),
         "authExpired": auth_expired,
+        "webAuthExpired": web_auth_expired,
+        "helperAuthExpired": helper_auth_expired,
+        "webRan": web_ran,
+        "helperRan": helper_ran,
         "authExpiredActivities": auth_expired_activities,
         "rewards": all_rewards,
         "successDetails": success_details,

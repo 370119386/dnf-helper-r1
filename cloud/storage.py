@@ -169,10 +169,19 @@ class CloudStorage:
                 raw_act = self._read_json(self.activities_path)
                 if isinstance(raw_act, dict) and isinstance(raw_act.get("activities"), list):
                     loaded_act = raw_act
+            defaults = self._load_default_activities()
             if loaded_act and loaded_act.get("activities"):
-                self._activities_doc = loaded_act
+                if loaded_act.get("source") == "default" and defaults and loaded_act.get("activities") != defaults:
+                    self._activities_doc = {
+                        "version": int(loaded_act.get("version") or 1) + 1,
+                        "updatedAt": now_shanghai_iso(),
+                        "source": "default",
+                        "activities": defaults,
+                    }
+                    self._write_json_atomic(self.activities_path, self._activities_doc)
+                else:
+                    self._activities_doc = loaded_act
             else:
-                defaults = self._load_default_activities()
                 self._activities_doc = {
                     "version": 1,
                     "updatedAt": now_shanghai_iso(),
@@ -293,6 +302,7 @@ class CloudStorage:
             "iyuuTokenMasked": ", ".join(mask_token(t) for t in tokens),
             "cookieCount": len(cookies),
             "updatedAt": entry.get("updatedAt") or "",
+            "authStatus": entry.get("authStatus"),
             "lastRunAt": entry.get("lastRunAt"),
             "lastSummary": entry.get("lastSummary"),
         }
@@ -311,6 +321,7 @@ class CloudStorage:
         enabled: bool = True,
         label: Optional[str] = None,
         iyuu_token: Optional[str] = None,
+        auth_status: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         async with self._lock:
             existing = self._accounts.get(uin, {})
@@ -325,6 +336,14 @@ class CloudStorage:
                 if iyuu_token is not None
                 else str(existing.get("iyuuToken") or "").strip()
             )
+            prev_summary = existing.get("lastSummary")
+            if isinstance(prev_summary, dict):
+                # Clear stale authExpired from previous runs when fresh credentials are synced
+                prev_summary = {
+                    **prev_summary,
+                    "authExpired": False,
+                    "authExpiredActivities": [],
+                }
             entry = {
                 "uin": uin,
                 "label": resolved_label,
@@ -333,9 +352,30 @@ class CloudStorage:
                 "updatedAt": now_shanghai_iso(),
                 "account": account,
                 "cookies": cookies,
+                "authStatus": auth_status,
                 "lastRunAt": existing.get("lastRunAt"),
-                "lastSummary": existing.get("lastSummary"),
+                "lastSummary": prev_summary,
             }
+            self._accounts[uin] = entry
+            self._write_json_atomic(self.accounts_path, self._accounts)
+            return self.sanitize_account(entry)
+
+    async def update_account_auth_status(
+        self,
+        uin: str,
+        auth_status: dict[str, Any],
+    ) -> Optional[dict[str, Any]]:
+        async with self._lock:
+            entry = self._accounts.get(uin)
+            if entry is None:
+                return None
+            entry["authStatus"] = auth_status
+            if isinstance(entry.get("lastSummary"), dict) and not auth_status.get("hasExpired"):
+                entry["lastSummary"] = {
+                    **entry["lastSummary"],
+                    "authExpired": False,
+                    "authExpiredActivities": [],
+                }
             self._accounts[uin] = entry
             self._write_json_atomic(self.accounts_path, self._accounts)
             return self.sanitize_account(entry)
@@ -369,12 +409,15 @@ class CloudStorage:
         *,
         cookies: list[dict[str, Any]],
         summary: dict[str, Any],
+        auth_status: Optional[dict[str, Any]] = None,
     ) -> None:
         async with self._lock:
             entry = self._accounts.get(uin)
             if entry is None:
                 return
             entry["cookies"] = cookies
+            if auth_status is not None:
+                entry["authStatus"] = auth_status
             entry["lastRunAt"] = summary.get("finishedAt") or now_shanghai_iso()
             entry["lastSummary"] = {
                 "runId": summary.get("runId"),

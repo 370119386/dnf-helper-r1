@@ -148,8 +148,8 @@ class EngineUnitTests(unittest.TestCase):
                 "finishedAt": "2026-12-16T20:10:00+08:00",
                 "accounts": [
                     {
-                        "uin": "511625299",
-                        "label": "QQ 511625299",
+                        "uin": "100000001",
+                        "label": "QQ 100000001",
                         "areaName": "山东三区",
                         "roleName": "剑魂",
                         "successCount": 2,
@@ -183,7 +183,9 @@ class ApiEndpointTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
         self.prev_key = os.environ.get("DNF_API_KEY")
+        self.prev_skip_probe = os.environ.get("DNF_SKIP_AUTH_PROBE")
         os.environ["DNF_API_KEY"] = "test_api_key_123456"
+        os.environ["DNF_SKIP_AUTH_PROBE"] = "1"
         self.app = create_app(data_dir=self._tmp.name)
 
     def tearDown(self) -> None:
@@ -191,6 +193,10 @@ class ApiEndpointTests(unittest.TestCase):
             os.environ.pop("DNF_API_KEY", None)
         else:
             os.environ["DNF_API_KEY"] = self.prev_key
+        if self.prev_skip_probe is None:
+            os.environ.pop("DNF_SKIP_AUTH_PROBE", None)
+        else:
+            os.environ["DNF_SKIP_AUTH_PROBE"] = self.prev_skip_probe
         self._tmp.cleanup()
 
     def test_cloud_api_flow(self) -> None:
@@ -237,6 +243,8 @@ class ApiEndpointTests(unittest.TestCase):
             self.assertTrue(acc["hasHelperAuth"])
             self.assertTrue(acc["hasIyuuToken"])
             self.assertIn("...", acc["iyuuTokenMasked"])
+            self.assertIsInstance(acc.get("authStatus"), dict)
+            self.assertTrue(acc["authStatus"]["allValid"])
 
             r_status = client.get("/api/status", headers=headers)
             self.assertEqual(r_status.status_code, 200)

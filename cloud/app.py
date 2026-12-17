@@ -19,7 +19,7 @@ from fastapi import Body, Depends, FastAPI, Header, HTTPException, status
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from engine import normalize_uin, now_shanghai_iso, run_activities_batch
+from engine import normalize_uin, now_shanghai_iso, probe_account_auth, run_activities_batch
 from iyuu import (
     format_batch_report,
     group_reports_by_iyuu_token,
@@ -209,10 +209,33 @@ class CloudRuntime:
                         on_log=_on_log,
                         on_step_result=_on_step_result,
                     )
+                    prev_auth = entry.get("authStatus") if isinstance(entry.get("authStatus"), dict) else {}
+                    web_state = (
+                        "expired"
+                        if summary.get("webAuthExpired")
+                        else ("valid" if summary.get("webRan") else str(prev_auth.get("webState") or "unknown"))
+                    )
+                    helper_state = (
+                        "expired"
+                        if summary.get("helperAuthExpired")
+                        else ("valid" if summary.get("helperRan") else str(prev_auth.get("helperState") or "none"))
+                    )
+                    run_auth_status = {
+                        "webState": web_state,
+                        "webValid": web_state == "valid",
+                        "webMessage": "官网与心悦登录态已过期，请重新扫码" if web_state == "expired" else ("官网与心悦登录态有效" if web_state == "valid" else str(prev_auth.get("webMessage") or "")),
+                        "helperState": helper_state,
+                        "helperValid": helper_state == "valid",
+                        "helperMessage": "DNF 助手登录态已过期，请重新扫码" if helper_state == "expired" else ("DNF 助手登录态有效" if helper_state == "valid" else str(prev_auth.get("helperMessage") or "")),
+                        "checkedAt": summary.get("finishedAt") or now_shanghai_iso(),
+                        "allValid": web_state == "valid" and helper_state == "valid",
+                        "hasExpired": web_state == "expired" or helper_state == "expired",
+                    }
                     await self.storage.save_account_run_result(
                         uin,
                         cookies=updated_cookies,
                         summary=summary,
+                        auth_status=run_auth_status,
                     )
                     report = {
                         "uin": uin,
@@ -424,6 +447,21 @@ def create_app(data_dir: Optional[str] = None) -> FastAPI:
             )
 
         acc_normalized = {**acc, "uin": uin}
+        if os.environ.get("DNF_SKIP_AUTH_PROBE") == "1":
+            auth_status = {
+                "webState": "valid" if body.cookies else "none",
+                "webValid": bool(body.cookies),
+                "webMessage": "官网与心悦登录态有效" if body.cookies else "未登录",
+                "helperState": "valid" if has_helper else "none",
+                "helperValid": has_helper,
+                "helperMessage": "DNF 助手登录态有效" if has_helper else "DNF 助手未登录",
+                "checkedAt": now_shanghai_iso(),
+                "allValid": bool(body.cookies) and has_helper,
+                "hasExpired": False,
+            }
+        else:
+            auth_status = await probe_account_auth(acc_normalized, body.cookies)
+
         saved = await runtime.storage.upsert_account(
             uin=uin,
             account=acc_normalized,
@@ -431,15 +469,57 @@ def create_app(data_dir: Optional[str] = None) -> FastAPI:
             enabled=body.enabled,
             label=body.label,
             iyuu_token=body.iyuuToken,
+            auth_status=auth_status,
         )
         next_runs = runtime.get_next_run_times()
         schedule_tip = f"（下次定时执行：{next_runs[0]} UTC+8）" if next_runs else ""
+        if auth_status.get("hasExpired"):
+            expired_parts = []
+            if auth_status.get("webState") == "expired":
+                expired_parts.append("官网/心悦")
+            if auth_status.get("helperState") == "expired":
+                expired_parts.append("DNF助手")
+            sync_msg = f"账号 {saved['label']} 已上传，但云端实测{'与'.join(expired_parts)}登录态已过期，请在客户端重新「QQ 一码双登」后再同步"
+        else:
+            web_txt = "官网/心悦在线" if auth_status.get("webValid") else "官网/心悦待确认"
+            helper_txt = "DNF助手在线" if auth_status.get("helperValid") else ("DNF助手未登录" if auth_status.get("helperState") == "none" else "DNF助手待确认")
+            sync_msg = f"账号 {saved['label']} 已上传并启动云端托管（{web_txt} · {helper_txt}）{schedule_tip}"
         return {
             "ok": True,
             "uin": uin,
             "account": saved,
+            "authStatus": auth_status,
             "nextRunTimes": next_runs,
-            "message": f"账号 {saved['label']} 已上传并启动云端托管{schedule_tip}",
+            "message": sync_msg,
+        }
+
+    @app.post("/api/accounts/{uin}/check-auth", dependencies=[Depends(require_api_key)])
+    async def check_account_auth(uin: str) -> dict[str, Any]:
+        raw = runtime.storage.get_account_raw(uin)
+        if raw is None:
+            raise HTTPException(status_code=404, detail=f"未找到托管账号 {uin}")
+        auth_status = await probe_account_auth(
+            raw.get("account") or {},
+            raw.get("cookies") or [],
+        )
+        updated = await runtime.storage.update_account_auth_status(uin, auth_status)
+        if auth_status.get("allValid"):
+            msg = f"账号 {uin} 在线检测通过：官网/心悦与 DNF 助手均有效"
+        elif auth_status.get("hasExpired"):
+            parts = []
+            if auth_status.get("webState") == "expired":
+                parts.append("官网/心悦已过期")
+            if auth_status.get("helperState") == "expired":
+                parts.append("DNF助手已过期")
+            msg = f"账号 {uin} 登录态异常：{'、'.join(parts)}，请在客户端重新「QQ 一码双登」后同步"
+        else:
+            msg = f"账号 {uin} 检测结果：{auth_status.get('webMessage')}；{auth_status.get('helperMessage')}"
+        return {
+            "ok": True,
+            "uin": uin,
+            "authStatus": auth_status,
+            "account": updated,
+            "message": msg,
         }
 
     @app.patch("/api/accounts/{uin}", dependencies=[Depends(require_api_key)])

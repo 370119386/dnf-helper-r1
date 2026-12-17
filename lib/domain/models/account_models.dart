@@ -184,6 +184,13 @@ class AuthDomainStatus {
   final int? gtk;
 }
 
+enum ChannelAuthState {
+  none,
+  valid,
+  expired,
+  unknown,
+}
+
 class AuthSnapshot {
   const AuthSnapshot({
     required this.loggedIn,
@@ -192,7 +199,13 @@ class AuthSnapshot {
     required this.domains,
     required this.checkedAt,
     required this.message,
-  });
+    ChannelAuthState? webState,
+    ChannelAuthState? helperState,
+    this.webMessage = '',
+    this.helperMessage = '',
+  })  : webState =
+            webState ?? (loggedIn ? ChannelAuthState.valid : ChannelAuthState.none),
+        helperState = helperState ?? ChannelAuthState.none;
 
   final bool loggedIn;
   final AccountProfile account;
@@ -200,8 +213,16 @@ class AuthSnapshot {
   final List<AuthDomainStatus> domains;
   final String checkedAt;
   final String message;
+  final ChannelAuthState webState;
+  final ChannelAuthState helperState;
+  final String webMessage;
+  final String helperMessage;
 
-  bool get hasHelperAuth => account.helperAuth?.isValid ?? false;
+  bool get hasStoredHelperCreds => account.helperAuth?.isValid ?? false;
+  bool get hasHelperAuth => helperState == ChannelAuthState.valid;
+  bool get isWebExpired => webState == ChannelAuthState.expired;
+  bool get isHelperExpired => helperState == ChannelAuthState.expired;
+  bool get hasAnyExpired => isWebExpired || isHelperExpired;
 }
 
 class QcAuthCredentials {

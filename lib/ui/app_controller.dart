@@ -189,20 +189,34 @@ class AppController extends ChangeNotifier {
       ),
     );
 
-    final account = configStore.getAccount();
-    final cookies = cookieJar.exportCookiesJson();
-    final loggedIn = auth?.loggedIn == true || auth?.hasHelperAuth == true;
-    if (!loggedIn && cookies.isEmpty) {
-      const msg = '请先点击上方「QQ 一码双登」登录后再启动云端托管';
-      cloudStatusMessage = msg;
-      notifyListeners();
-      return (ok: false, message: msg);
-    }
-
     cloudHostingBusy = true;
-    cloudStatusMessage = '正在上传凭据并启动云端定时托管...';
+    cloudStatusMessage = '正在在线检测本地登录态并准备同步...';
     notifyListeners();
     try {
+      await refreshAuth();
+      final account = configStore.getAccount();
+      final cookies = cookieJar.exportCookiesJson();
+      final webValid = auth?.loggedIn == true;
+      final helperValid = auth?.hasHelperAuth == true;
+      if (!webValid && !helperValid) {
+        final msg = auth?.hasAnyExpired == true
+            ? '检测到本地登录态已过期，请先重新「QQ 一码双登」后再同步到云端'
+            : '请先点击上方「QQ 一码双登」登录后再启动云端托管';
+        cloudStatusMessage = msg;
+        return (ok: false, message: msg);
+      }
+      if (auth?.hasAnyExpired == true) {
+        final which = auth!.isWebExpired && auth!.isHelperExpired
+            ? '官网/心悦与 DNF 助手'
+            : (auth!.isWebExpired ? '官网/心悦' : 'DNF 助手');
+        final msg = '检测到$which登录态已过期，请先重新「QQ 一码双登」后再同步到云端';
+        cloudStatusMessage = msg;
+        return (ok: false, message: msg);
+      }
+
+      cloudStatusMessage = '正在上传凭据并启动云端定时托管...';
+      notifyListeners();
+
       final actRes = await cloudSyncService.fetchCloudActivities(
         cleanUrl,
         apiKey: cleanKey,
@@ -442,6 +456,9 @@ class AppController extends ChangeNotifier {
       );
       latestSummary = summary;
       history = await configStore.appendHistory(summary);
+      if (summary.authExpired) {
+        await refreshAuth();
+      }
     } finally {
       isRunning = false;
       _cancelToken = null;

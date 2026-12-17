@@ -167,7 +167,13 @@ class AuthService {
     return null;
   }
 
-  Future<({String? nickName, String? face, bool valid})> fetchQcProfile(
+  Future<
+      ({
+        String? nickName,
+        String? face,
+        ChannelAuthState state,
+        String message,
+      })> fetchQcProfile(
     QcAuthCredentials qc,
   ) async {
     try {
@@ -189,11 +195,21 @@ class AuthService {
       final start = text.indexOf('{');
       final end = text.lastIndexOf('}');
       if (start < 0 || end <= start) {
-        return (nickName: null, face: null, valid: true);
+        return (
+          nickName: null,
+          face: null,
+          state: ChannelAuthState.unknown,
+          message: '官网登录态响应异常，暂无法确认',
+        );
       }
       final parsed = jsonDecode(text.substring(start, end + 1));
       if (parsed is! Map<String, dynamic>) {
-        return (nickName: null, face: null, valid: true);
+        return (
+          nickName: null,
+          face: null,
+          state: ChannelAuthState.unknown,
+          message: '官网登录态解析失败，暂无法确认',
+        );
       }
       final valid = parsed['isLogin']?.toString() == '1';
       String? nickName;
@@ -207,11 +223,167 @@ class AuthService {
       }
       final rawFace = parsed['face']?.toString();
       final face = rawFace != null && rawFace.isNotEmpty
-          ? rawFace.replaceFirst(RegExp(r'^http://', caseSensitive: false), 'https://')
+          ? rawFace.replaceFirst(
+              RegExp(r'^http://', caseSensitive: false),
+              'https://',
+            )
           : null;
-      return (nickName: nickName, face: face, valid: valid);
+      return (
+        nickName: nickName,
+        face: face,
+        state: valid ? ChannelAuthState.valid : ChannelAuthState.expired,
+        message: valid ? '官网与心悦登录态有效' : '官网与心悦登录态已过期，请重新扫码',
+      );
     } catch (_) {
-      return (nickName: null, face: null, valid: true);
+      return (
+        nickName: null,
+        face: null,
+        state: ChannelAuthState.unknown,
+        message: '网络异常，暂无法在线验证官网登录态',
+      );
+    }
+  }
+
+  Future<({ChannelAuthState state, String message})> _probeLegacyWebSession() async {
+    try {
+      final cb = 'miloJsonpCb_${10000 + _rand.nextInt(90000)}';
+      final uri = Uri.https('ams.game.qq.com', '/ams/userLoginSvr', {
+        'callback': cb,
+        '_': DateTime.now().millisecondsSinceEpoch.toString(),
+      });
+      final res = await httpClient.fetch(
+        uri.toString(),
+        method: 'GET',
+        headers: const {'Referer': 'https://dnf.qq.com/'},
+      );
+      final text = res.textUtf8();
+      final start = text.indexOf('{');
+      final end = text.lastIndexOf('}');
+      if (start < 0 || end <= start) {
+        return (
+          state: ChannelAuthState.unknown,
+          message: '官网登录态响应异常，暂无法确认',
+        );
+      }
+      final parsed = jsonDecode(text.substring(start, end + 1));
+      if (parsed is! Map<String, dynamic>) {
+        return (
+          state: ChannelAuthState.unknown,
+          message: '官网登录态解析失败，暂无法确认',
+        );
+      }
+      final valid = parsed['isLogin']?.toString() == '1';
+      return (
+        state: valid ? ChannelAuthState.valid : ChannelAuthState.expired,
+        message: valid ? '官网登录态有效' : '官网登录态已过期，请重新「QQ 一码双登」',
+      );
+    } catch (_) {
+      return (
+        state: ChannelAuthState.unknown,
+        message: '网络异常，暂无法在线验证官网登录态',
+      );
+    }
+  }
+
+  Future<({ChannelAuthState state, String message})> probeHelperAuth(
+    AccountProfile account,
+  ) async {
+    final helper = account.helperAuth;
+    if (helper == null || !helper.isValid) {
+      return (state: ChannelAuthState.none, message: 'DNF 助手未登录');
+    }
+    try {
+      final userId = helper.userId.trim();
+      final token = helper.token.trim();
+      final rawUin = (helper.uin ?? account.uin ?? '').trim();
+      final uin = RegExp(r'^\d{5,15}$').hasMatch(rawUin)
+          ? rawUin
+          : rawUin.replaceFirst(RegExp(r'^QC:', caseSensitive: false), '');
+      final subGameId =
+          helper.cGameId.trim().isNotEmpty ? helper.cGameId.trim() : kChronicleSubGameId;
+      final sRoleId = account.roleId.trim();
+      final uniqueRoleId =
+          (helper.uniqueRoleId.trim().isNotEmpty ? helper.uniqueRoleId.trim() : sRoleId);
+      final dnfCookies = cookieJar.getCookiesMapForUrl('https://dnf.qq.com/');
+      final appOpenid = (helper.openid?.trim().isNotEmpty ?? false)
+          ? helper.openid!.trim()
+          : (dnfCookies['openid'] ?? '').trim();
+      final accessToken = (helper.accessToken?.trim().isNotEmpty ?? false)
+          ? helper.accessToken!.trim()
+          : (dnfCookies['access_token'] ?? '').trim();
+
+      final payload = <String, String>{
+        'userId': userId,
+        'gameId': kChronicleGameId,
+        'sPartition': account.areaId.trim(),
+        'sRoleId': sRoleId,
+        'game_code': 'dnf',
+        'token': token,
+        'uin': uin,
+        'uniqueRoleId': uniqueRoleId,
+        'openid': '',
+        if (appOpenid.isNotEmpty) 'appOpenid': appOpenid,
+        if (accessToken.isNotEmpty) 'accessToken': accessToken,
+        'cGameId': subGameId,
+        'cCurrentGameId': subGameId,
+        'cSystem': 'android',
+        'cClientVersionCode': kChronicleVersionCode,
+        'cClientVersionName': kChronicleVersionName,
+        'cRand': DateTime.now().millisecondsSinceEpoch.toString(),
+        'tghappid': kChronicleTghAppId,
+      };
+      final sig = signChronicleRequest('POST', '/yoyo/dnf/getusertasklist', payload);
+      final body = {...payload, 'sig': sig}
+          .entries
+          .map((e) =>
+              '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}')
+          .join('&');
+      final res = await httpClient.fetch(
+        'https://dzhu.qq.com/yoyo/dnf/getusertasklist',
+        method: 'POST',
+        headers: {
+          'Origin': 'https://dzhu.qq.com',
+          'Referer': 'https://dzhu.qq.com/',
+          'User-Agent': kChronicleWebViewUa,
+          'Clsq-Verify': buildClsqVerifyHeader(token, uin, userId),
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        },
+        body: body,
+      );
+      final decoded = jsonDecode(res.textUtf8());
+      if (decoded is Map<String, dynamic>) {
+        final rawCode = decoded['returnCode'] ?? decoded['result'];
+        final code = rawCode is num
+            ? rawCode.toInt()
+            : int.tryParse(rawCode?.toString() ?? '');
+        final msg = (decoded['returnMsg'] ?? decoded['msg'] ?? '').toString();
+        if (code == 0) {
+          return (state: ChannelAuthState.valid, message: 'DNF 助手登录态有效');
+        }
+        if (code == -30003 ||
+            code == -30001 ||
+            code == 10001 ||
+            code == 401 ||
+            RegExp(r'过期|失效|登录|token', caseSensitive: false).hasMatch(msg)) {
+          return (
+            state: ChannelAuthState.expired,
+            message: 'DNF 助手登录态已过期（或已被其他设备顶掉），请重新扫码',
+          );
+        }
+        return (
+          state: ChannelAuthState.unknown,
+          message: 'DNF 助手状态待确认（code=$code${msg.isNotEmpty ? ' $msg' : ''}）',
+        );
+      }
+      return (
+        state: ChannelAuthState.unknown,
+        message: 'DNF 助手响应异常，暂无法确认',
+      );
+    } catch (_) {
+      return (
+        state: ChannelAuthState.unknown,
+        message: '网络异常，暂无法在线验证 DNF 助手登录态',
+      );
     }
   }
 
@@ -309,7 +481,7 @@ class AuthService {
             appid: appId,
           ),
         );
-        if (probe.valid) {
+        if (probe.state == ChannelAuthState.valid) {
           final ttl = int.tryParse(fallbackExpiresIn ?? '') ?? (7 * 24 * 3600);
           final account = configStore.getAccount();
           await cookieJar.syncQqConnectDomains(
@@ -671,18 +843,31 @@ class AuthService {
       }
     }
 
+    var account = configStore.getAccount();
     final qc = getQcCredentials();
-    var qcValid = qc != null;
+    ChannelAuthState webState = ChannelAuthState.none;
+    String webMessage = '官网与心悦未登录';
     String? qcNick;
     String? qcFace;
+
+    final helperProbeFuture = probeHelperAuth(account);
+
     if (qc != null) {
       final profile = await fetchQcProfile(qc);
-      qcValid = profile.valid;
+      webState = profile.state;
+      webMessage = profile.message;
       qcNick = profile.nickName;
       qcFace = profile.face;
+    } else if (detectedUin != null && hasAnySecret) {
+      final legacyProbe = await _probeLegacyWebSession();
+      webState = legacyProbe.state;
+      webMessage = legacyProbe.message;
     }
 
-    final loggedIn = (detectedUin != null && hasAnySecret) || (qc != null && qcValid);
+    final helperProbe = await helperProbeFuture;
+    final helperState = helperProbe.state;
+    final helperMessage = helperProbe.message;
+    final loggedIn = webState == ChannelAuthState.valid;
 
     if (!loggedIn && !_autoHydrating) {
       final canHydrate = allCookies.any(
@@ -704,7 +889,6 @@ class AuthService {
       }
     }
 
-    var account = configStore.getAccount();
     if (loggedIn) {
       if (qc != null) {
         await cookieJar.syncQqConnectDomains(
@@ -743,14 +927,34 @@ class AuthService {
       }
     }
 
-    final modeDesc = (qc != null && qcValid) ? 'QQ 互联 (Milo 标准)' : '经典 PTLogin';
     final label = (account.nickname?.isNotEmpty ?? false)
         ? '${account.nickname}${detectedUin != null ? ' (QQ $detectedUin)' : ''}'
-        : (detectedUin != null ? 'QQ $detectedUin' : 'QQ 互联账号');
+        : (detectedUin != null
+            ? 'QQ $detectedUin'
+            : (account.uin?.isNotEmpty ?? false ? 'QQ ${account.uin}' : 'QQ 账号'));
 
-    final message = loggedIn
-        ? '已登录 $label · $modeDesc（纯本地直连）'
-        : '当前未登录或登录态已过期，请点击「QQ 一码双登」';
+    late final String message;
+    if (webState == ChannelAuthState.valid &&
+        helperState == ChannelAuthState.valid) {
+      message = '已在线 $label · 官网/心悦与 DNF 助手均已在线验证有效';
+    } else if (webState == ChannelAuthState.expired &&
+        helperState == ChannelAuthState.expired) {
+      message = '官网/心悦与 DNF 助手登录态均已过期，请点击「QQ 一码双登」重新扫码';
+    } else if (webState == ChannelAuthState.expired) {
+      message = '官网/心悦登录态已过期，请点击「QQ 一码双登」重新扫码';
+    } else if (helperState == ChannelAuthState.expired) {
+      message = '官网/心悦在线，但 DNF 助手登录态已过期（可能被手机端顶掉），请重新「QQ 一码双登」';
+    } else if (webState == ChannelAuthState.valid &&
+        helperState == ChannelAuthState.none) {
+      message = '已登录 $label（官网/心悦在线，DNF 助手未连接，建议重新一码双登）';
+    } else if (webState == ChannelAuthState.valid &&
+        helperState == ChannelAuthState.unknown) {
+      message = '已登录 $label（官网/心悦在线，DNF 助手状态待确认）';
+    } else if (webState == ChannelAuthState.unknown) {
+      message = '本地已有凭据，但当前网络无法在线校验登录态，请稍后点击「检测状态」';
+    } else {
+      message = '当前未登录，请点击「QQ 一码双登」扫码登录';
+    }
 
     return AuthSnapshot(
       loggedIn: loggedIn,
@@ -759,6 +963,10 @@ class AuthService {
       domains: domains,
       checkedAt: DateTime.now().toIso8601String(),
       message: message,
+      webState: webState,
+      helperState: helperState,
+      webMessage: webMessage,
+      helperMessage: helperMessage,
     );
   }
 

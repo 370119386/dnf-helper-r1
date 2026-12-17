@@ -556,12 +556,24 @@
       }
       box.innerHTML = accounts.map((a) => {
         const last = a.lastSummary;
+        const auth = a.authStatus || null;
         const avatar = a.avatarUrl || `https://q1.qlogo.cn/g?b=qq&nk=${encodeURIComponent(a.uin)}&s=100`;
-        const statusBadge = last
-          ? (last.authExpired
-              ? '<span class="pill pill-danger">登录态过期</span>'
-              : `<span class="pill pill-success">上次成功 ${last.successCount} · 奖励 ${(last.rewards || []).length}</span>`)
+        const renderChanPill = (label, state) => {
+          if (state === 'valid') return `<span class="pill pill-success">${label} 在线</span>`;
+          if (state === 'expired') return `<span class="pill pill-danger">${label} 已过期</span>`;
+          if (state === 'unknown') return `<span class="pill pill-warn">${label} 待确认</span>`;
+          return `<span class="pill pill-muted">${label} 未登录</span>`;
+        };
+        const webState = auth
+          ? auth.webState
+          : (last && last.authExpired ? 'expired' : (a.cookieCount > 0 ? 'unknown' : 'none'));
+        const helperState = auth
+          ? auth.helperState
+          : (a.hasHelperAuth ? 'unknown' : 'none');
+        const runBadge = last
+          ? `<span class="pill pill-muted">上次成功 ${last.successCount} · 奖励 ${(last.rewards || []).length}</span>`
           : '<span class="pill pill-muted">待首次执行</span>';
+        const checkedHint = auth && auth.checkedAt ? ` · 检测于 ${esc(auth.checkedAt.slice(5, 16).replace('T', ' '))}` : '';
         const rewardsText = last && (last.rewards || []).length
           ? `<div class="muted" style="margin-top:4px;">最近奖励：${esc(last.rewards.slice(0, 6).join('、'))}${last.rewards.length > 6 ? ' 等' : ''}</div>`
           : '';
@@ -573,18 +585,20 @@
                 <div class="row" style="gap: 8px;">
                   <strong>${esc(a.label || a.uin)}</strong>
                   <span class="pill pill-muted mono">${esc(a.uin)}</span>
-                  ${a.hasHelperAuth ? '<span class="pill pill-primary">助手凭据</span>' : '<span class="pill pill-warn">无助手凭据</span>'}
+                  ${renderChanPill('官网/心悦', webState)}
+                  ${renderChanPill('DNF助手', helperState)}
                   ${a.hasIyuuToken ? `<span class="pill pill-primary">微信推送 (${esc(a.iyuuTokenMasked)})</span>` : '<span class="pill pill-muted">未开启推送</span>'}
-                  ${statusBadge}
+                  ${runBadge}
                 </div>
                 <div class="muted" style="margin-top: 4px;">
                   ${esc([a.areaName, a.roleName].filter(Boolean).join(' · ') || '未绑定默认角色')}
-                  · Cookie ${a.cookieCount} 条 · 同步于 ${esc(a.updatedAt || '-')}
+                  · Cookie ${a.cookieCount} 条 · 同步于 ${esc(a.updatedAt || '-')}${checkedHint}
                 </div>
                 ${rewardsText}
               </div>
             </div>
             <div class="row">
+              <button class="btn btn-outline" onclick="checkAccountAuth('${esc(a.uin)}')">检测登录态</button>
               <button class="btn btn-outline" onclick="editAccountIyuu('${esc(a.uin)}')">推送Token</button>
               ${a.hasIyuuToken ? `<button class="btn btn-outline" onclick="testAccountIyuu('${esc(a.uin)}')">测试推送</button>` : ''}
               <button class="btn btn-outline" onclick="toggleAccount('${esc(a.uin)}', ${!a.enabled})">
@@ -804,6 +818,17 @@
 
       renderHistory(histData.history || []);
     }
+
+    window.checkAccountAuth = async (uin) => {
+      showToast(`正在在线检测账号 ${uin} 登录态...`);
+      try {
+        const res = await api(`/accounts/${encodeURIComponent(uin)}/check-auth`, { method: 'POST', body: {} });
+        showToast(res.message || '检测完成');
+        await refreshAll();
+      } catch (e) {
+        showToast(e.message || '检测失败');
+      }
+    };
 
     window.toggleAccount = async (uin, enabled) => {
       await api(`/accounts/${encodeURIComponent(uin)}`, { method: 'PATCH', body: { enabled } });
