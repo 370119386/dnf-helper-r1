@@ -200,6 +200,12 @@ class CloudRuntime:
                         if step_rewards:
                             live_rewards.extend(str(item) for item in step_rewards if item)
 
+                    refreshed_account: Optional[dict[str, Any]] = None
+
+                    def _on_account_updated(next_acc: dict[str, Any]) -> None:
+                        nonlocal refreshed_account
+                        refreshed_account = next_acc
+
                     summary, updated_cookies, logs = await run_activities_batch(
                         account=account,
                         cookies=cookies,
@@ -208,6 +214,7 @@ class CloudRuntime:
                         on_progress=_on_progress,
                         on_log=_on_log,
                         on_step_result=_on_step_result,
+                        on_account_updated=_on_account_updated,
                     )
                     prev_auth = entry.get("authStatus") if isinstance(entry.get("authStatus"), dict) else {}
                     web_state = (
@@ -226,7 +233,7 @@ class CloudRuntime:
                         "webMessage": "官网与心悦登录态已过期，请重新扫码" if web_state == "expired" else ("官网与心悦登录态有效" if web_state == "valid" else str(prev_auth.get("webMessage") or "")),
                         "helperState": helper_state,
                         "helperValid": helper_state == "valid",
-                        "helperMessage": "DNF 助手登录态已过期，请重新扫码" if helper_state == "expired" else ("DNF 助手登录态有效" if helper_state == "valid" else str(prev_auth.get("helperMessage") or "")),
+                        "helperMessage": "DNF 助手登录态已过期，请重新扫码" if helper_state == "expired" else ("DNF 助手已无感续期并有效" if (helper_state == "valid" and refreshed_account is not None) else ("DNF 助手登录态有效" if helper_state == "valid" else str(prev_auth.get("helperMessage") or ""))),
                         "checkedAt": summary.get("finishedAt") or now_shanghai_iso(),
                         "allValid": web_state == "valid" and helper_state == "valid",
                         "hasExpired": web_state == "expired" or helper_state == "expired",
@@ -236,6 +243,7 @@ class CloudRuntime:
                         cookies=updated_cookies,
                         summary=summary,
                         auth_status=run_auth_status,
+                        account=refreshed_account,
                     )
                     report = {
                         "uin": uin,
@@ -460,7 +468,15 @@ def create_app(data_dir: Optional[str] = None) -> FastAPI:
                 "hasExpired": False,
             }
         else:
-            auth_status = await probe_account_auth(acc_normalized, body.cookies)
+            def _on_sync_refreshed(next_acc: dict[str, Any]) -> None:
+                nonlocal acc_normalized
+                acc_normalized = next_acc
+
+            auth_status = await probe_account_auth(
+                acc_normalized,
+                body.cookies,
+                on_account_updated=_on_sync_refreshed,
+            )
 
         saved = await runtime.storage.upsert_account(
             uin=uin,
@@ -498,11 +514,22 @@ def create_app(data_dir: Optional[str] = None) -> FastAPI:
         raw = runtime.storage.get_account_raw(uin)
         if raw is None:
             raise HTTPException(status_code=404, detail=f"未找到托管账号 {uin}")
+        refreshed_acc: Optional[dict[str, Any]] = None
+
+        def _on_check_refreshed(next_acc: dict[str, Any]) -> None:
+            nonlocal refreshed_acc
+            refreshed_acc = next_acc
+
         auth_status = await probe_account_auth(
             raw.get("account") or {},
             raw.get("cookies") or [],
+            on_account_updated=_on_check_refreshed,
         )
-        updated = await runtime.storage.update_account_auth_status(uin, auth_status)
+        updated = await runtime.storage.update_account_auth_status(
+            uin,
+            auth_status,
+            account=refreshed_acc,
+        )
         if auth_status.get("allValid"):
             msg = f"账号 {uin} 在线检测通过：官网/心悦与 DNF 助手均有效"
         elif auth_status.get("hasExpired"):

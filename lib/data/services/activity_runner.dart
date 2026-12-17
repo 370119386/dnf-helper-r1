@@ -50,6 +50,7 @@ Future<RunSummary> runActivitiesBatch({
   required FetcherFn fetcher,
   required CookieResolver cookieResolver,
   RoleQueryProvider? roleProvider,
+  Future<AccountProfile?> Function()? onRefreshHelperAuth,
   LogEventCallback? onLog,
   ProgressCallback? onProgress,
   SleepFn? sleep,
@@ -61,6 +62,8 @@ Future<RunSummary> runActivitiesBatch({
   final results = <StepExecutionResult>[];
   final allRewards = <String>[];
   var authExpired = false;
+  var activeAccount = account;
+  var helperRefreshed = false;
 
   void emit({
     required RunLogLevel level,
@@ -141,8 +144,8 @@ Future<RunSummary> runActivitiesBatch({
           await delay(Duration(milliseconds: backoffMs));
         }
 
-        final res = await executeActivityStep(
-          account: account,
+        var res = await executeActivityStep(
+          account: activeAccount,
           activity: activity,
           step: step,
           fetcher: fetcher,
@@ -158,6 +161,45 @@ Future<RunSummary> runActivitiesBatch({
             );
           },
         );
+        if (step.kind == StepKind.chronicle &&
+            res.outcome == StepOutcome.authExpired &&
+            !helperRefreshed &&
+            onRefreshHelperAuth != null) {
+          helperRefreshed = true;
+          emit(
+            level: RunLogLevel.info,
+            activityName: activity.name,
+            stepName: step.name,
+            message: '检测到 DNF 助手短期 token 失效，正在使用 90 天 QQ 授权无感自动续期...',
+          );
+          final refreshedAccount = await onRefreshHelperAuth();
+          if (refreshedAccount != null) {
+            activeAccount = refreshedAccount;
+            emit(
+              level: RunLogLevel.success,
+              activityName: activity.name,
+              stepName: step.name,
+              message: 'DNF 助手无感续期成功，正在自动重试当前编年步骤...',
+            );
+            res = await executeActivityStep(
+              account: activeAccount,
+              activity: activity,
+              step: step,
+              fetcher: fetcher,
+              cookieResolver: cookieResolver,
+              roleProvider: roleProvider,
+              sleep: delay,
+              onSubLog: (level, message) {
+                emit(
+                  level: level,
+                  activityName: activity.name,
+                  stepName: step.name,
+                  message: message,
+                );
+              },
+            );
+          }
+        }
         finalResult = res;
 
         if (res.outcome != StepOutcome.rateLimited || attempt == maxRetries) {

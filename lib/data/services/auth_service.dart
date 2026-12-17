@@ -266,12 +266,120 @@ class AuthService {
     }
   }
 
-  Future<({ChannelAuthState state, String message})> probeHelperAuth(
-    AccountProfile account,
-  ) async {
+  Future<({bool ok, AccountProfile account, String message})>
+      refreshHelperSessionSilently(AccountProfile account) async {
+    final helper = account.helperAuth;
+    if (helper == null) {
+      return (ok: false, account: account, message: '缺少 DNF 助手凭据');
+    }
+    final openid = (helper.openid ?? '').trim();
+    final accessToken = (helper.accessToken ?? '').trim();
+    if (openid.isEmpty || accessToken.isEmpty) {
+      return (
+        ok: false,
+        account: account,
+        message: '缺少 90 天 QQ 授权凭据（openid/accessToken），无法静默续期',
+      );
+    }
+
+    try {
+      final formBody = Uri(
+        queryParameters: {
+          'loginType': 'qqConnect',
+          'appId': kDnfHelperAppId,
+          'keyType': '1',
+          'openid': openid,
+          'accessToken': accessToken,
+          'expiresIn': '7776000',
+          'payToken': '',
+          'cGameId': '1006',
+          'cCurrentGameId': '1006',
+          'cSystem': 'android',
+          'cClientVersionCode': kDnfHelperVersionCode,
+          'cClientVersionName': kDnfHelperVersionName,
+          'cRand': DateTime.now().millisecondsSinceEpoch.toString(),
+        },
+      ).query;
+
+      final res = await httpClient.fetch(
+        'https://api.dnfhelper.qq.com/user/login',
+        method: 'POST',
+        headers: const {
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'User-Agent': 'GameHelper/$kDnfHelperVersionName Android',
+        },
+        body: formBody,
+      );
+      final text = res.textUtf8();
+      final decoded = jsonDecode(text);
+      if (decoded is! Map<String, dynamic>) {
+        return (ok: false, account: account, message: '静默续期响应格式异常');
+      }
+      final rawCode = decoded['returnCode'] ?? decoded['result'];
+      final code = rawCode is num
+          ? rawCode.toInt()
+          : int.tryParse(rawCode?.toString() ?? '');
+      final data = decoded['data'];
+      if (code == 0 &&
+          data is Map<String, dynamic> &&
+          data['userId'] != null &&
+          data['token'] != null) {
+        final newUserId = data['userId'].toString().trim();
+        final newToken = data['token'].toString().trim();
+        if (newUserId.isEmpty || newToken.isEmpty) {
+          return (ok: false, account: account, message: '静默续期未返回有效 token');
+        }
+        final numericUin =
+            (data['uin']?.toString() ?? '').replaceAll(RegExp(r'\D'), '');
+        final nextCreds = helper.copyWith(
+          userId: newUserId,
+          token: newToken,
+          uin: numericUin.isNotEmpty ? numericUin : helper.uin,
+        );
+        final updated = await configStore.updateAccount(
+          account.copyWith(
+            helperAuth: nextCreds,
+            lastLoginAt: DateTime.now().toIso8601String(),
+          ),
+        );
+        await logger.logApp(
+          'HELPER_AUTH',
+          'Silent refresh succeeded for userId=$newUserId',
+        );
+        return (
+          ok: true,
+          account: updated,
+          message: 'DNF 助手已使用 90 天授权无感续期并在线',
+        );
+      }
+      final msg = (decoded['returnMsg'] ?? decoded['msg'] ?? '').toString();
+      await logger.logApp(
+        'HELPER_AUTH',
+        'Silent refresh rejected code=$code msg=$msg',
+      );
+      return (
+        ok: false,
+        account: account,
+        message: '自动续期失败（code=$code${msg.isNotEmpty ? ' $msg' : ''}）',
+      );
+    } catch (e) {
+      await logger.logApp('HELPER_AUTH', 'Silent refresh error: $e');
+      return (ok: false, account: account, message: '自动续期网络异常：$e');
+    }
+  }
+
+  Future<({ChannelAuthState state, String message, AccountProfile account})>
+      probeHelperAuth(
+    AccountProfile account, {
+    bool allowSilentRefresh = true,
+  }) async {
     final helper = account.helperAuth;
     if (helper == null || !helper.isValid) {
-      return (state: ChannelAuthState.none, message: 'DNF 助手未登录');
+      return (
+        state: ChannelAuthState.none,
+        message: 'DNF 助手未登录',
+        account: account,
+      );
     }
     try {
       final userId = helper.userId.trim();
@@ -339,31 +447,60 @@ class AuthService {
             : int.tryParse(rawCode?.toString() ?? '');
         final msg = (decoded['returnMsg'] ?? decoded['msg'] ?? '').toString();
         if (code == 0) {
-          return (state: ChannelAuthState.valid, message: 'DNF 助手登录态有效');
+          return (
+            state: ChannelAuthState.valid,
+            message: 'DNF 助手登录态有效',
+            account: account,
+          );
         }
         if (code == -30003 ||
             code == -30001 ||
             code == 10001 ||
             code == 401 ||
             RegExp(r'过期|失效|登录|token', caseSensitive: false).hasMatch(msg)) {
+          if (allowSilentRefresh) {
+            final refreshed = await refreshHelperSessionSilently(account);
+            if (refreshed.ok) {
+              final recheck = await probeHelperAuth(
+                refreshed.account,
+                allowSilentRefresh: false,
+              );
+              if (recheck.state == ChannelAuthState.valid) {
+                return (
+                  state: ChannelAuthState.valid,
+                  message: 'DNF 助手已无感自动续期并在线',
+                  account: recheck.account,
+                );
+              }
+              return recheck;
+            }
+          }
           return (
             state: ChannelAuthState.expired,
-            message: 'DNF 助手登录态已过期（或已被其他设备顶掉），请重新扫码',
+            message: 'DNF 助手登录态已过期（自动续期失败），请重新扫码',
+            account: account,
           );
         }
         return (
           state: ChannelAuthState.unknown,
-          message: 'DNF 助手状态待确认（code=$code${msg.isNotEmpty ? ' $msg' : ''}）',
+          message: 'DNF 助手返回异常（code=$code${msg.isNotEmpty ? ' $msg' : ''}）',
+          account: account,
         );
       }
       return (
         state: ChannelAuthState.unknown,
-        message: 'DNF 助手响应异常，暂无法确认',
+        message: 'DNF 助手响应格式异常，暂无法确认',
+        account: account,
       );
-    } catch (_) {
+    } catch (e) {
+      final errStr = e.toString().toLowerCase();
+      final isTimeout = errStr.contains('timeout') || errStr.contains('timed out');
       return (
         state: ChannelAuthState.unknown,
-        message: '网络异常，暂无法在线验证 DNF 助手登录态',
+        message: isTimeout
+            ? '连接 dzhu.qq.com 超时，请检查网络或代理/WARP 分流'
+            : '网络异常，暂无法连接 dzhu.qq.com 验证助手状态',
+        account: account,
       );
     }
   }
@@ -848,6 +985,7 @@ class AuthService {
     final helperProbe = await helperProbeFuture;
     final helperState = helperProbe.state;
     final helperMessage = helperProbe.message;
+    account = helperProbe.account;
     final loggedIn = webState == ChannelAuthState.valid;
 
     if (!loggedIn && !_autoHydrating) {
@@ -917,20 +1055,22 @@ class AuthService {
     late final String message;
     if (webState == ChannelAuthState.valid &&
         helperState == ChannelAuthState.valid) {
-      message = '已在线 $label · 官网/心悦与 DNF 助手均已在线验证有效';
+      message = helperMessage.contains('续期')
+          ? '已在线 $label · 官网/心悦在线，$helperMessage'
+          : '已在线 $label · 官网/心悦与 DNF 助手均已在线验证有效';
     } else if (webState == ChannelAuthState.expired &&
         helperState == ChannelAuthState.expired) {
       message = '官网/心悦与 DNF 助手登录态均已过期，请点击「QQ 一码双登」重新扫码';
     } else if (webState == ChannelAuthState.expired) {
       message = '官网/心悦登录态已过期，请点击「QQ 一码双登」重新扫码';
     } else if (helperState == ChannelAuthState.expired) {
-      message = '官网/心悦在线，但 DNF 助手登录态已过期（可能被手机端顶掉），请重新「QQ 一码双登」';
+      message = '官网/心悦在线，但$helperMessage';
     } else if (webState == ChannelAuthState.valid &&
         helperState == ChannelAuthState.none) {
       message = '已登录 $label（官网/心悦在线，DNF 助手未连接，建议重新一码双登）';
     } else if (webState == ChannelAuthState.valid &&
         helperState == ChannelAuthState.unknown) {
-      message = '已登录 $label（官网/心悦在线，DNF 助手状态待确认）';
+      message = '已登录 $label（官网/心悦在线；$helperMessage）';
     } else if (webState == ChannelAuthState.unknown) {
       message = '本地已有凭据，但当前网络无法在线校验登录态，请稍后点击「检测状态」';
     } else {

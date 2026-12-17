@@ -364,11 +364,15 @@ class CloudStorage:
         self,
         uin: str,
         auth_status: dict[str, Any],
+        *,
+        account: Optional[dict[str, Any]] = None,
     ) -> Optional[dict[str, Any]]:
         async with self._lock:
             entry = self._accounts.get(uin)
             if entry is None:
                 return None
+            if account is not None:
+                entry["account"] = account
             entry["authStatus"] = auth_status
             if isinstance(entry.get("lastSummary"), dict) and not auth_status.get("hasExpired"):
                 entry["lastSummary"] = {
@@ -410,12 +414,15 @@ class CloudStorage:
         cookies: list[dict[str, Any]],
         summary: dict[str, Any],
         auth_status: Optional[dict[str, Any]] = None,
+        account: Optional[dict[str, Any]] = None,
     ) -> None:
         async with self._lock:
             entry = self._accounts.get(uin)
             if entry is None:
                 return
             entry["cookies"] = cookies
+            if account is not None:
+                entry["account"] = account
             if auth_status is not None:
                 entry["authStatus"] = auth_status
             entry["lastRunAt"] = summary.get("finishedAt") or now_shanghai_iso()

@@ -278,5 +278,58 @@ class ApiEndpointTests(unittest.TestCase):
             self.assertGreater(len(client.get("/api/activities").json()["activities"]), 1)
 
 
+class CloudHelperSilentRefreshTests(unittest.IsolatedAsyncioTestCase):
+    async def test_probe_account_auth_silently_refreshes_expired_helper_token(self) -> None:
+        from unittest.mock import patch
+
+        from engine import HttpResponseData, probe_account_auth
+
+        calls: list[str] = []
+
+        async def fake_fetch(client, cookie_jar, url, *, method="GET", headers=None, body=None, follow_redirects=True):
+            calls.append(url)
+            if "ams.game.qq.com/ams/userLoginSvr" in url:
+                return HttpResponseData(
+                    status_code=200,
+                    content=b'try{miloJsonpCb_12345({"isLogin":"1","nickName":"Tester"});}catch(e){}',
+                    headers={},
+                )
+            if "api.dnfhelper.qq.com/user/login" in url:
+                return HttpResponseData(
+                    status_code=200,
+                    content=b'{"returnCode":0,"data":{"userId":"100000002","token":"fresh-token","uin":"100000001"}}',
+                    headers={},
+                )
+            if "dzhu.qq.com/yoyo/dnf/getusertasklist" in url:
+                if "token=fresh-token" in (body or ""):
+                    return HttpResponseData(status_code=200, content=b'{"returnCode":0,"data":{}}', headers={})
+                return HttpResponseData(status_code=200, content=b'{"returnCode":-30003,"returnMsg":"token\xe5\xb7\xb2\xe8\xbf\x87\xe6\x9c\x9f"}', headers={})
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        updated_holder: list[dict] = []
+        with patch("engine.direct_fetch", side_effect=fake_fetch):
+            status = await probe_account_auth(
+                {
+                    "uin": "100000001",
+                    "areaId": "16",
+                    "roleId": "999999",
+                    "helperAuth": {
+                        "userId": "100000002",
+                        "token": "stale-token",
+                        "openid": "openid-90d",
+                        "accessToken": "access-90d",
+                    },
+                },
+                [{"name": "openid", "value": "openid-90d", "domain": ".qq.com"}, {"name": "access_token", "value": "access-90d", "domain": ".qq.com"}],
+                on_account_updated=updated_holder.append,
+            )
+
+        self.assertTrue(status["allValid"])
+        self.assertEqual(status["helperState"], "valid")
+        self.assertEqual(len(updated_holder), 1)
+        self.assertEqual(updated_holder[0]["helperAuth"]["token"], "fresh-token")
+        self.assertTrue(any("api.dnfhelper.qq.com/user/login" in u for u in calls))
+
+
 if __name__ == "__main__":
     unittest.main()

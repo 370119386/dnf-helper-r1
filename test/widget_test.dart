@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dnf_helper/data/services/activity_runner.dart';
 import 'package:dnf_helper/data/services/ams_engine.dart';
 import 'package:dnf_helper/data/services/auth_service.dart';
 import 'package:dnf_helper/data/services/chronicle_engine.dart';
@@ -431,6 +432,82 @@ void main() {
       } finally {
         await dir.delete(recursive: true);
       }
+    });
+
+    test('runActivitiesBatch silently refreshes helper token and retries chronicle step', () async {
+      var refreshCalls = 0;
+      const initialAccount = AccountProfile(
+        uin: '100000001',
+        areaId: '16',
+        roleId: '999999',
+        helperAuth: DnfHelperCredentials(
+          userId: '100000002',
+          token: 'stale-token',
+          uniqueRoleId: '1234567890',
+          openid: 'openid-90d',
+          accessToken: 'access-90d',
+        ),
+      );
+      const act = ActivityConfig(
+        id: 'chronicle-test',
+        name: 'DNF 助手 · 编年有礼 4.0',
+        url: 'https://dzhu.qq.com/',
+        enabled: true,
+        createdAt: '2026-01-01',
+        updatedAt: '2026-01-01',
+        steps: [
+          ActivityStep(
+            id: 'step-chr',
+            name: '编年自动执行',
+            kind: StepKind.chronicle,
+            chronicle: ChronicleStepConfig(
+              reportBehaviors: false,
+              claimTasks: true,
+              claimSign: false,
+              claimLevelRewards: false,
+            ),
+          ),
+        ],
+      );
+
+      final seenTokens = <String>[];
+      final summary = await runActivitiesBatch(
+        account: initialAccount,
+        activities: const [act],
+        settings: const AppSettings(minDelayMs: 0, maxDelayMs: 0),
+        cookieResolver: CookieJarResolver(CookieJarStore()),
+        sleep: (_) async {},
+        onRefreshHelperAuth: () async {
+          refreshCalls++;
+          return initialAccount.copyWith(
+            helperAuth: initialAccount.helperAuth!.copyWith(token: 'fresh-token'),
+          );
+        },
+        fetcher: (
+          url, {
+          required method,
+          required headers,
+          body,
+          followRedirects = true,
+        }) async {
+          final isFresh = (body ?? '').contains('token=fresh-token');
+          seenTokens.add(isFresh ? 'fresh-token' : 'stale-token');
+          final payload = isFresh
+              ? {'returnCode': 0, 'data': {'taskList': []}}
+              : {'returnCode': -30003, 'returnMsg': 'token已过期'};
+          return HttpResponseData(
+            statusCode: 200,
+            bytes: Uint8List.fromList(utf8.encode(jsonEncode(payload))),
+            headers: const {},
+          );
+        },
+      );
+
+      expect(refreshCalls, 1);
+      expect(seenTokens.contains('stale-token'), isTrue);
+      expect(seenTokens.contains('fresh-token'), isTrue);
+      expect(summary.authExpired, isFalse);
+      expect(summary.errorCount, 0);
     });
   });
 }

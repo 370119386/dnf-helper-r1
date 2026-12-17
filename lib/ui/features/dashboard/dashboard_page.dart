@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../domain/models/account_models.dart';
 import '../../../domain/models/activity_models.dart';
 import '../../../domain/models/run_models.dart';
 import '../../app_controller.dart';
@@ -413,7 +414,7 @@ class _DashboardPageState extends State<DashboardPage> {
             final crossAxisCount = width >= 1120
                 ? 4
                 : (width >= 660 ? 3 : 2);
-            final tileHeight = isCompact ? 132.0 : 144.0;
+            final tileHeight = isCompact ? 124.0 : 126.0;
 
             return Stack(
               children: [
@@ -454,7 +455,7 @@ class _DashboardPageState extends State<DashboardPage> {
                                       '快捷场景',
                                       style: TextStyle(
                                         fontSize: 13,
-                                        fontWeight: FontWeight.w600,
+                                        fontWeight: FontWeight.w500,
                                         color: c.textSecondary,
                                       ),
                                     ),
@@ -464,7 +465,7 @@ class _DashboardPageState extends State<DashboardPage> {
                                           ? '正在执行：${ctrl.currentActivityName}'
                                           : '点击即刻执行',
                                       style: TextStyle(
-                                        fontSize: 12,
+                                        fontSize: 13,
                                         color: ctrl.isRunning
                                             ? c.accent
                                             : c.textMuted,
@@ -486,7 +487,7 @@ class _DashboardPageState extends State<DashboardPage> {
                                 ),
                                 SizedBox(height: isCompact ? 20 : 26),
 
-                                // 3. Category Tabs (clean text tabs like Mi Home rooms)
+                                // 3. Category Tabs (鸿蒙智家 / 米家柔和冰蓝胶囊筛选)
                                 Row(
                                   children: [
                                     Expanded(
@@ -500,45 +501,16 @@ class _DashboardPageState extends State<DashboardPage> {
                                                 cat == '全部' ? '全部活动' : cat;
                                             return Padding(
                                               padding: const EdgeInsets.only(
-                                                right: 18,
+                                                right: 8,
                                               ),
-                                              child: GestureDetector(
+                                              child: _CategoryFilterPill(
+                                                label: selected
+                                                    ? '$label (${filtered.length})'
+                                                    : label,
+                                                selected: selected,
                                                 onTap: () => setState(
-                                                  () => _selectedCategory = cat,
-                                                ),
-                                                behavior:
-                                                    HitTestBehavior.opaque,
-                                                child: Column(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  children: [
-                                                    Text(
-                                                      label,
-                                                      style: TextStyle(
-                                                        fontSize: 14.5,
-                                                        fontWeight: selected
-                                                            ? FontWeight.w700
-                                                            : FontWeight.w500,
-                                                        color: selected
-                                                            ? c.textPrimary
-                                                            : c.textMuted,
-                                                      ),
-                                                    ),
-                                                    const SizedBox(height: 5),
-                                                    AnimatedContainer(
-                                                      duration: const Duration(
-                                                        milliseconds: 160,
-                                                      ),
-                                                      width: selected ? 18 : 0,
-                                                      height: 3,
-                                                      decoration: BoxDecoration(
-                                                        color: c.accent,
-                                                        borderRadius:
-                                                            BorderRadius
-                                                                .circular(999),
-                                                      ),
-                                                    ),
-                                                  ],
+                                                  () =>
+                                                      _selectedCategory = cat,
                                                 ),
                                               ),
                                             );
@@ -550,13 +522,13 @@ class _DashboardPageState extends State<DashboardPage> {
                                       Text(
                                         '点卡片看详情 · 点圆钮单跑',
                                         style: TextStyle(
-                                          fontSize: 12,
+                                          fontSize: 13,
                                           color: c.textMuted,
                                         ),
                                       ),
                                   ],
                                 ),
-                                const SizedBox(height: 12),
+                                const SizedBox(height: 14),
                               ],
                             ),
                           ),
@@ -817,8 +789,8 @@ class _HomeTopHeader extends StatelessWidget {
                             ? '$areaLabel · $enabledCount 项活动 · 已获 $rewardCount 份'
                             : '$areaLabel · 已启用 $enabledCount 项活动',
                         style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w400,
                           color: c.textSecondary,
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
@@ -938,6 +910,7 @@ class _CircleIconPill extends StatelessWidget {
         decoration: BoxDecoration(
           color: c.surface,
           shape: BoxShape.circle,
+          border: Border.all(color: c.border, width: 1),
           boxShadow: [
             BoxShadow(
               color: c.cardShadow,
@@ -996,17 +969,23 @@ class _ScenarioCardsRow extends StatelessWidget {
         ? (controller.completedSteps / controller.totalSteps).clamp(0.0, 1.0)
         : null;
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final primaryCard = SoftCard(
-      gradient: const LinearGradient(
+      gradient: LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [
-          Color(0xFF2171FF),
-          Color(0xFF0A59F7),
-          Color(0xFF0648D6),
-        ],
+        colors: isDark
+            ? const [Color(0xFF2E74FF), Color(0xFF1A54D8)]
+            : const [Color(0xFF3A88FF), Color(0xFF1668FF)],
       ),
-      borderColor: Colors.white.withValues(alpha: 0.16),
+      borderColor: Colors.white.withValues(alpha: isDark ? 0.10 : 0.22),
+      shadows: [
+        BoxShadow(
+          color: c.accent.withValues(alpha: isDark ? 0.24 : 0.20),
+          blurRadius: 20,
+          offset: const Offset(0, 7),
+        ),
+      ],
       radius: 20,
       padding: EdgeInsets.symmetric(
         horizontal: isCompact ? 16 : 20,
@@ -1019,14 +998,11 @@ class _ScenarioCardsRow extends StatelessWidget {
           Row(
             children: [
               Container(
-                width: 44,
-                height: 44,
+                width: 42,
+                height: 42,
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.14),
-                  ),
+                  color: Colors.white.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 alignment: Alignment.center,
                 child: running
@@ -1041,7 +1017,7 @@ class _ScenarioCardsRow extends StatelessWidget {
                     : const Icon(
                         Icons.play_arrow_rounded,
                         color: Colors.white,
-                        size: 26,
+                        size: 24,
                       ),
               ),
               const SizedBox(width: 14),
@@ -1055,12 +1031,12 @@ class _ScenarioCardsRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontSize: 16,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w500,
                         color: Colors.white,
-                        height: 1.3,
+                        height: 1.35,
                       ),
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: 2),
                     Text(
                       running
                           ? '${controller.completedSteps}/${controller.totalSteps} · ${controller.currentActivityName}'
@@ -1068,7 +1044,7 @@ class _ScenarioCardsRow extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: 13,
                         fontWeight: FontWeight.w400,
                         color: Colors.white.withValues(alpha: 0.88),
                         height: 1.35,
@@ -1078,22 +1054,22 @@ class _ScenarioCardsRow extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 12),
               Container(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
+                  horizontal: 16,
                   vertical: 7,
                 ),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.22),
+                  color: Colors.white,
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
                   running ? '停止' : '开始',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: c.accent,
                   ),
                 ),
               ),
@@ -1118,21 +1094,27 @@ class _ScenarioCardsRow extends StatelessWidget {
     final authSnap = controller.auth;
     final authReady = loggedIn && hasHelper;
     final anyExpired = authSnap?.hasAnyExpired == true;
-    final authStatusText = authReady
-        ? '官网/心悦 + DNF 助手均在线'
-        : (anyExpired
-            ? (authSnap!.isWebExpired && authSnap.isHelperExpired
-                ? '登录态已过期 · 点击重新扫码'
-                : (authSnap.isWebExpired
-                    ? '官网登录态已过期 · 点击重登'
-                    : 'DNF 助手已过期 · 点击重新扫码'))
-            : (loggedIn ? '官网在线 · 点击补登助手' : '未登录 · 点击扫码一键双登'));
+    final webState = authSnap?.webState ?? ChannelAuthState.none;
+    final helperState = authSnap?.helperState ?? ChannelAuthState.none;
     final authAccent = authReady
         ? c.success
         : (anyExpired ? c.danger : c.warn);
     final authSoft = authReady
         ? c.successSoft
         : (anyExpired ? c.dangerSoft : c.warnSoft);
+
+    Color chanColor(ChannelAuthState st) => switch (st) {
+          ChannelAuthState.valid => c.success,
+          ChannelAuthState.expired => c.danger,
+          ChannelAuthState.unknown => c.warn,
+          ChannelAuthState.none => c.textMuted,
+        };
+    String chanLabel(String name, ChannelAuthState st) => switch (st) {
+          ChannelAuthState.valid => '$name 在线',
+          ChannelAuthState.expired => '$name 过期',
+          ChannelAuthState.unknown => '$name 待检',
+          ChannelAuthState.none => '$name 未登',
+        };
 
     final authCard = SoftCard(
       radius: 20,
@@ -1144,8 +1126,8 @@ class _ScenarioCardsRow extends StatelessWidget {
       child: Row(
         children: [
           Container(
-            width: 44,
-            height: 44,
+            width: 42,
+            height: 42,
             decoration: BoxDecoration(
               color: authSoft,
               borderRadius: BorderRadius.circular(14),
@@ -1158,7 +1140,7 @@ class _ScenarioCardsRow extends StatelessWidget {
                       ? Icons.warning_amber_rounded
                       : Icons.qr_code_scanner_rounded),
               color: authAccent,
-              size: 22,
+              size: 21,
             ),
           ),
           const SizedBox(width: 14),
@@ -1172,30 +1154,84 @@ class _ScenarioCardsRow extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 16,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w500,
                     color: c.textPrimary,
-                    height: 1.3,
+                    height: 1.35,
                   ),
                 ),
                 const SizedBox(height: 3),
-                Text(
-                  authStatusText,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: authAccent,
-                    fontWeight: FontWeight.w500,
-                  ),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 4,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: chanColor(webState),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          chanLabel('官网/心悦', webState),
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: webState == ChannelAuthState.expired
+                                ? c.danger
+                                : c.textSecondary,
+                            height: 1.3,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: chanColor(helperState),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          chanLabel('DNF助手', helperState),
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: helperState == ChannelAuthState.expired
+                                ? c.danger
+                                : c.textSecondary,
+                            height: 1.3,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
           const SizedBox(width: 8),
-          Icon(
-            Icons.chevron_right_rounded,
-            size: 22,
-            color: c.textMuted,
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            decoration: BoxDecoration(
+              color: anyExpired ? c.dangerSoft : c.accentSoft,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              anyExpired ? '重登' : (authReady ? '切换' : '扫码'),
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: anyExpired ? c.danger : c.accent,
+              ),
+            ),
           ),
         ],
       ),
@@ -1230,62 +1266,24 @@ class _TileRunState {
   final String subtitle;
 }
 
-class _ChannelVisual {
-  const _ChannelVisual({
-    required this.icon,
-    required this.bg,
-    required this.color,
-  });
-
-  final IconData icon;
-  final Color bg;
-  final Color color;
-}
-
-_ChannelVisual _channelVisualFor(ActivityConfig a) {
+IconData _channelIconFor(ActivityConfig a) {
   final isChronicle = a.steps.any((s) => s.kind == StepKind.chronicle) ||
       a.category.contains('助手') ||
       a.name.contains('编年');
-  if (isChronicle) {
-    return const _ChannelVisual(
-      icon: Icons.auto_stories_rounded,
-      bg: Color(0x1FF59E0B),
-      color: Color(0xFFD97706),
-    );
-  }
+  if (isChronicle) return Icons.auto_stories_rounded;
   if (a.category.contains('心悦') || a.name.contains('心悦')) {
-    return const _ChannelVisual(
-      icon: Icons.workspace_premium_rounded,
-      bg: Color(0x1F9333EA),
-      color: Color(0xFF9333EA),
-    );
+    return Icons.workspace_premium_rounded;
   }
   if (a.category.contains('道聚城') || a.name.contains('道聚城')) {
-    return const _ChannelVisual(
-      icon: Icons.shopping_bag_rounded,
-      bg: Color(0x1F0FA968),
-      color: Color(0xFF0FA968),
-    );
+    return Icons.shopping_bag_rounded;
   }
   if (a.name.contains('WeGame') || a.name.contains('嘉年华')) {
-    return const _ChannelVisual(
-      icon: Icons.card_giftcard_rounded,
-      bg: Color(0x1F0A59F7),
-      color: Color(0xFF0A59F7),
-    );
+    return Icons.card_giftcard_rounded;
   }
   if (a.name.contains('井盖') || a.name.contains('挑战')) {
-    return const _ChannelVisual(
-      icon: Icons.emoji_events_rounded,
-      bg: Color(0x1F0284C7),
-      color: Color(0xFF0284C7),
-    );
+    return Icons.emoji_events_rounded;
   }
-  return const _ChannelVisual(
-    icon: Icons.auto_awesome_rounded,
-    bg: Color(0x1F4F46E5),
-    color: Color(0xFF4F46E5),
-  );
+  return Icons.auto_awesome_rounded;
 }
 
 ({String title, String? badge, bool isExpiring}) _splitActivityTitle(String raw) {
@@ -1306,7 +1304,99 @@ _ChannelVisual _channelVisualFor(ActivityConfig a) {
   return (title: cleanTitle, badge: displayBadge, isExpiring: expiring);
 }
 
-/// 精致磁贴卡片（独立截止时间标签 + 悬停按钮高亮）
+class _CategoryFilterPill extends StatefulWidget {
+  const _CategoryFilterPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_CategoryFilterPill> createState() => _CategoryFilterPillState();
+}
+
+class _CategoryFilterPillState extends State<_CategoryFilterPill> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final selected = widget.selected;
+    final bgColor = selected
+        ? c.accentSoft
+        : (_hovered ? c.surface : Colors.transparent);
+    final borderColor = selected
+        ? c.accent.withValues(alpha: 0.22)
+        : (_hovered ? c.border : Colors.transparent);
+    final textColor = selected
+        ? c.accent
+        : (_hovered ? c.textPrimary : c.textSecondary);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          curve: Curves.easeOut,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: borderColor, width: 1),
+          ),
+          child: Text(
+            widget.label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+              color: textColor,
+              height: 1.25,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+({Color bg, Color fg}) _softTechIconColors(
+  ActivityConfig a,
+  AppColors c,
+  bool isDark,
+) {
+  final isChronicle = a.steps.any((s) => s.kind == StepKind.chronicle) ||
+      a.category.contains('助手') ||
+      a.name.contains('编年');
+  if (isChronicle) {
+    return (
+      bg: isDark ? const Color(0x284F7CFF) : const Color(0xFFEDF2FF),
+      fg: isDark ? const Color(0xFF7AA2FF) : const Color(0xFF2B62FF),
+    );
+  }
+  if (a.category.contains('道聚城') || a.name.contains('道聚城')) {
+    return (bg: c.successSoft, fg: c.success);
+  }
+  if (a.category.contains('心悦') || a.name.contains('心悦')) {
+    return (
+      bg: isDark ? const Color(0x28818CF8) : const Color(0xFFF1EFFF),
+      fg: isDark ? const Color(0xFFA5B4FC) : const Color(0xFF5B5CE6),
+    );
+  }
+  if (a.name.contains('井盖') || a.name.contains('挑战')) {
+    return (bg: c.infoSoft, fg: c.info);
+  }
+  return (bg: c.accentSoft, fg: c.accent);
+}
+
+/// 鸿蒙智家 / 米家风格柔和磁贴卡片（冰蓝微光图标 + 独立胶囊截止标签）
 class _ActivityTile extends StatefulWidget {
   const _ActivityTile({
     required this.activity,
@@ -1337,9 +1427,15 @@ class _ActivityTileState extends State<_ActivityTile> {
     final activity = widget.activity;
     final tileState = widget.tileState;
     final isCompact = widget.isCompact;
-    final visual = _channelVisualFor(activity);
+    final iconData = _channelIconFor(activity);
     final disabled = !activity.enabled;
     final parsed = _splitActivityTitle(activity.name);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final iconPalette = _softTechIconColors(activity, c, isDark);
+    final iconBg = disabled ? c.surfaceElevated : iconPalette.bg;
+    final iconFg = disabled ? c.textMuted : iconPalette.fg;
+    final isChronicleBadge = parsed.badge != null &&
+        (parsed.badge!.contains('任务') || parsed.badge!.contains('奖励'));
 
     final Color btnBg;
     final Color btnFg;
@@ -1390,111 +1486,155 @@ class _ActivityTileState extends State<_ActivityTile> {
       onExit: (_) => setState(() => _hovered = false),
       child: SoftCard(
         radius: 20,
-        padding: EdgeInsets.all(isCompact ? 14 : 16),
+        padding: EdgeInsets.zero,
         onTap: widget.onTapCard,
         child: Opacity(
-          opacity: disabled ? 0.58 : 1.0,
+          opacity: disabled ? 0.56 : 1.0,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Container(
-                    width: isCompact ? 38 : 40,
-                    height: isCompact ? 38 : 40,
-                    decoration: BoxDecoration(
-                      color: disabled ? c.surfaceElevated : visual.bg,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    alignment: Alignment.center,
-                    child: Icon(
-                      visual.icon,
-                      size: 20,
-                      color: disabled ? c.textMuted : visual.color,
-                    ),
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.all(isCompact ? 14 : 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: iconBg,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(
+                              iconData,
+                              size: 19,
+                              color: iconFg,
+                            ),
+                          ),
+                          if (parsed.badge != null && !isCompact) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: parsed.isExpiring
+                                    ? c.warnSoft
+                                    : (isChronicleBadge
+                                        ? c.accentSoft
+                                        : c.surfaceElevated),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                parsed.badge!,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: parsed.isExpiring
+                                      ? c.warn
+                                      : (isChronicleBadge
+                                          ? c.accent
+                                          : c.textSecondary),
+                                  height: 1.25,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                          const Spacer(),
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: btnBg,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Material(
+                              color: Colors.transparent,
+                              shape: const CircleBorder(),
+                              child: InkWell(
+                                customBorder: const CircleBorder(),
+                                onTap: widget.anyRunning
+                                    ? null
+                                    : widget.onTapAction,
+                                child: Center(child: btnChild),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            parsed.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w500,
+                              color: c.textPrimary,
+                              height: 1.38,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Row(
+                            children: [
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: tileState.kind == _TileStatusKind.idle
+                                      ? c.textMuted.withValues(alpha: 0.45)
+                                      : subColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  (isCompact && parsed.badge != null)
+                                      ? '${parsed.badge!} · ${tileState.subtitle}'
+                                      : tileState.subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w400,
+                                    color: subColor,
+                                    height: 1.35,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                  if (parsed.badge != null && !isCompact) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: parsed.isExpiring
-                            ? c.warnSoft
-                            : c.surfaceElevated,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        parsed.badge!,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                          color: parsed.isExpiring ? c.warn : c.textSecondary,
-                          height: 1.25,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ),
-                  ],
-                  const Spacer(),
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    width: isCompact ? 34 : 36,
-                    height: isCompact ? 34 : 36,
-                    decoration: BoxDecoration(
-                      color: btnBg,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Material(
-                      color: Colors.transparent,
-                      shape: const CircleBorder(),
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: widget.anyRunning ? null : widget.onTapAction,
-                        child: Center(child: btnChild),
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    parsed.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: isCompact ? 14 : 15,
-                      fontWeight: FontWeight.w600,
-                      color: c.textPrimary,
-                      height: 1.35,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    (isCompact && parsed.badge != null)
-                        ? '${parsed.badge!} · ${tileState.subtitle}'
-                        : tileState.subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: tileState.kind == _TileStatusKind.done ||
-                              tileState.kind == _TileStatusKind.warn
-                          ? FontWeight.w500
-                          : FontWeight.w400,
-                      color: subColor,
-                      height: 1.35,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ),
+              if (tileState.kind == _TileStatusKind.running ||
+                  tileState.kind == _TileStatusKind.done ||
+                  tileState.kind == _TileStatusKind.claimed ||
+                  tileState.kind == _TileStatusKind.warn)
+                Container(
+                  height: 3,
+                  color: subColor.withValues(alpha: 0.72),
+                ),
             ],
           ),
         ),
@@ -1603,7 +1743,8 @@ class _ActivityDetailSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final visual = _channelVisualFor(activity);
+    final iconData = _channelIconFor(activity);
+    final isFeatured = activity.steps.any((s) => s.kind == StepKind.chronicle);
     final stepResults = (controller.latestSummary?.results ?? const [])
         .where((r) => r.activityId == activity.id)
         .toList();
@@ -1638,10 +1779,14 @@ class _ActivityDetailSheet extends StatelessWidget {
                     width: 44,
                     height: 44,
                     decoration: BoxDecoration(
-                      color: visual.bg,
+                      color: isFeatured ? c.accentSoft : c.surfaceElevated,
                       borderRadius: BorderRadius.circular(14),
                     ),
-                    child: Icon(visual.icon, color: visual.color, size: 22),
+                    child: Icon(
+                      iconData,
+                      color: isFeatured ? c.accent : c.textPrimary,
+                      size: 22,
+                    ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -1652,7 +1797,7 @@ class _ActivityDetailSheet extends StatelessWidget {
                           activity.name,
                           style: TextStyle(
                             fontSize: 16,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w500,
                             color: c.textPrimary,
                           ),
                         ),

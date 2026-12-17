@@ -121,8 +121,11 @@ class _HarmonyRail extends StatelessWidget {
     final c = context.colors;
 
     return Container(
-      width: 86,
-      color: c.rail,
+      width: 84,
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(right: BorderSide(color: c.border, width: 1)),
+      ),
       padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 10),
       child: ListenableBuilder(
         listenable: controller,
@@ -190,16 +193,23 @@ class _HarmonyRail extends StatelessWidget {
               // Theme switcher pill
               Tooltip(
                 message: modeTip,
-                child: Material(
-                  color: c.surface,
-                  shape: const CircleBorder(),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: controller.toggleThemeMode,
-                    child: SizedBox(
-                      width: 40,
-                      height: 40,
-                      child: Icon(modeIcon, size: 19, color: c.textSecondary),
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: c.surfaceElevated,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: c.border, width: 1),
+                  ),
+                  child: Material(
+                    color: Colors.transparent,
+                    shape: const CircleBorder(),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: controller.toggleThemeMode,
+                      child: Center(
+                        child: Icon(modeIcon, size: 18, color: c.textSecondary),
+                      ),
                     ),
                   ),
                 ),
@@ -210,46 +220,67 @@ class _HarmonyRail extends StatelessWidget {
               Tooltip(
                 message: loggedIn
                     ? '${auth?.account.nickname ?? 'QQ'}（点击管理账号）'
-                    : '未登录 QQ（点击扫码）',
+                    : (auth?.hasAnyExpired == true
+                        ? '登录态已过期（点击重新扫码）'
+                        : '未登录 QQ（点击扫码）'),
                 child: InkWell(
                   onTap: () => onSelect(2),
                   customBorder: const CircleBorder(),
                   child: Stack(
                     children: [
                       Container(
-                        width: 42,
-                        height: 42,
+                        width: 40,
+                        height: 40,
                         decoration: BoxDecoration(
-                          color: loggedIn ? c.accent : c.surface,
+                          color: loggedIn ? null : c.surfaceElevated,
+                          gradient: loggedIn
+                              ? LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [
+                                    Color.lerp(c.accent, Colors.white, 0.22)!,
+                                    c.accent,
+                                  ],
+                                )
+                              : null,
                           shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: c.cardShadow,
-                              blurRadius: 10,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
+                          border: loggedIn
+                              ? null
+                              : Border.all(color: c.border, width: 1),
+                          boxShadow: loggedIn
+                              ? [
+                                  BoxShadow(
+                                    color: c.accent.withValues(alpha: 0.22),
+                                    blurRadius: 10,
+                                    offset: const Offset(0, 3),
+                                  ),
+                                ]
+                              : null,
                         ),
                         alignment: Alignment.center,
                         child: Text(
                           initial,
                           style: TextStyle(
                             fontSize: 15,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w500,
                             color: loggedIn ? Colors.white : c.textMuted,
                           ),
                         ),
                       ),
                       Positioned(
-                        right: 1,
-                        bottom: 1,
+                        right: 0,
+                        bottom: 0,
                         child: Container(
                           width: 11,
                           height: 11,
                           decoration: BoxDecoration(
-                            color: loggedIn ? c.success : c.warn,
+                            color: (loggedIn && auth?.hasHelperAuth == true)
+                                ? c.success
+                                : (auth?.hasAnyExpired == true
+                                    ? c.danger
+                                    : c.warn),
                             shape: BoxShape.circle,
-                            border: Border.all(color: c.rail, width: 2),
+                            border: Border.all(color: c.surface, width: 2),
                           ),
                         ),
                       ),
@@ -285,51 +316,61 @@ class _RailItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Material(
-      color: selected ? c.accentSoft : Colors.transparent,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
-        child: SizedBox(
-          width: 64,
-          height: 58,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    selected ? selectedIcon : icon,
-                    size: 22,
-                    color: selected ? c.accent : c.textSecondary,
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+    return Container(
+      decoration: BoxDecoration(
+        color: selected ? c.accentSoft : Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        border: selected
+            ? Border.all(color: c.accent.withValues(alpha: 0.16), width: 1)
+            : null,
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: SizedBox(
+            width: 62,
+            height: 56,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      selected ? selectedIcon : icon,
+                      size: 21,
                       color: selected ? c.accent : c.textSecondary,
                     ),
-                  ),
-                ],
-              ),
-              if (showDot)
-                Positioned(
-                  top: 8,
-                  right: 14,
-                  child: Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: c.accent,
-                      shape: BoxShape.circle,
+                    const SizedBox(height: 3),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: selected ? c.accent : c.textSecondary,
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
+                ),
+                if (showDot)
+                  Positioned(
+                    top: 8,
+                    right: 13,
+                    child: Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: c.accent,
+                        shape: BoxShape.circle,
+                      ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

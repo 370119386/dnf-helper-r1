@@ -47,50 +47,50 @@ class AppColors extends ThemeExtension<AppColors> {
   Color get gold => accent;
   Color get goldSoft => accentSoft;
 
-  /// 华为智慧生活 · 鸿蒙清蓝（默认浅色）
+  /// 鸿蒙智家 / 米家柔和科技浅色（清透瓷白卡片 + 冰雾画布 + 96 DPI 高可读对比）
   static const light = AppColors(
-    canvas: Color(0xFFF3F5F8),
-    rail: Color(0xFFEAEEF4),
+    canvas: Color(0xFFF2F5FA),
+    rail: Color(0xFFFFFFFF),
     surface: Color(0xFFFFFFFF),
-    surfaceElevated: Color(0xFFF1F4F9),
-    border: Color(0x140F172A),
-    cardShadow: Color(0x0A0F172A),
-    textPrimary: Color(0xFF182431),
-    textSecondary: Color(0xFF5A6674),
-    textMuted: Color(0xFF8A95A3),
-    accent: Color(0xFF0A59F7),
-    accentSoft: Color(0x160A59F7),
+    surfaceElevated: Color(0xFFF3F6FB),
+    border: Color(0xFFE7EDF5),
+    cardShadow: Color(0x0B1E2E4A),
+    textPrimary: Color(0xFF151E2E),
+    textSecondary: Color(0xFF526075),
+    textMuted: Color(0xFF7B889B),
+    accent: Color(0xFF1668FF),
+    accentSoft: Color(0x161668FF),
     success: Color(0xFF0FA968),
-    successSoft: Color(0x180FA968),
-    info: Color(0xFF0A59F7),
-    infoSoft: Color(0x160A59F7),
-    warn: Color(0xFFE68A00),
-    warnSoft: Color(0x18E68A00),
-    danger: Color(0xFFE53935),
-    dangerSoft: Color(0x18E53935),
+    successSoft: Color(0x160FA968),
+    info: Color(0xFF0891B2),
+    infoSoft: Color(0x160891B2),
+    warn: Color(0xFFE08214),
+    warnSoft: Color(0x18E08214),
+    danger: Color(0xFFE5484D),
+    dangerSoft: Color(0x16E5484D),
   );
 
-  /// 柔暗护眼夜色（深色模式）
+  /// 鸿蒙智家柔和深空夜色（通透冷灰卡片 + 柔光科技蓝）
   static const dark = AppColors(
-    canvas: Color(0xFF11141B),
-    rail: Color(0xFF161A23),
-    surface: Color(0xFF1C212C),
-    surfaceElevated: Color(0xFF262D3B),
-    border: Color(0x14FFFFFF),
-    cardShadow: Color(0x38000000),
-    textPrimary: Color(0xFFF1F5F9),
-    textSecondary: Color(0xFF9CA7B8),
-    textMuted: Color(0xFF6E7A8E),
-    accent: Color(0xFF3B82F6),
-    accentSoft: Color(0x283B82F6),
+    canvas: Color(0xFF0E131B),
+    rail: Color(0xFF151B26),
+    surface: Color(0xFF161D28),
+    surfaceElevated: Color(0xFF202837),
+    border: Color(0xFF283244),
+    cardShadow: Color(0x32000000),
+    textPrimary: Color(0xFFEEF3FA),
+    textSecondary: Color(0xFF9BA7B8),
+    textMuted: Color(0xFF788496),
+    accent: Color(0xFF4D8EFF),
+    accentSoft: Color(0x264D8EFF),
     success: Color(0xFF22C58B),
-    successSoft: Color(0x2422C58B),
+    successSoft: Color(0x2222C58B),
     info: Color(0xFF38BDF8),
-    infoSoft: Color(0x2438BDF8),
-    warn: Color(0xFFF5A623),
-    warnSoft: Color(0x24F5A623),
+    infoSoft: Color(0x2238BDF8),
+    warn: Color(0xFFF59E0B),
+    warnSoft: Color(0x22F59E0B),
     danger: Color(0xFFF43F5E),
-    dangerSoft: Color(0x24F43F5E),
+    dangerSoft: Color(0x22F43F5E),
   );
 
   @override
@@ -327,6 +327,52 @@ class AppTheme {
           ),
         ),
       ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) return c.accentSoft;
+            return c.surface;
+          }),
+          foregroundColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) return c.accent;
+            return c.textSecondary;
+          }),
+          side: WidgetStateProperty.all(BorderSide(color: c.border, width: 1)),
+          shape: WidgetStateProperty.all(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+          ),
+          textStyle: WidgetStateProperty.all(
+            TextStyle(
+              fontFamily: _primaryFont,
+              fontFamilyFallback: _fontFallback,
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: c.surfaceElevated,
+        selectedColor: c.accentSoft,
+        side: BorderSide(color: c.border, width: 1),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(999),
+        ),
+        labelStyle: TextStyle(
+          fontFamily: _primaryFont,
+          fontFamilyFallback: _fontFallback,
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: c.textSecondary,
+        ),
+        secondaryLabelStyle: TextStyle(
+          fontFamily: _primaryFont,
+          fontFamilyFallback: _fontFallback,
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: c.accent,
+        ),
+      ),
       dialogTheme: DialogThemeData(
         backgroundColor: c.surface,
         elevation: 8,
@@ -351,7 +397,7 @@ class AppTheme {
   }
 }
 
-/// 精致圆角悬浮卡片（含 1px 细腻描边与桌面端 Hover 微抬升动效）
+/// 鸿蒙智家 / 米家柔和圆角悬浮卡片（轻盈微描边 + 桌面端柔光 Hover 反馈）
 class SoftCard extends StatefulWidget {
   const SoftCard({
     super.key,
@@ -361,6 +407,7 @@ class SoftCard extends StatefulWidget {
     this.color,
     this.gradient,
     this.borderColor,
+    this.shadows,
     this.onTap,
   });
 
@@ -370,6 +417,7 @@ class SoftCard extends StatefulWidget {
   final Color? color;
   final Gradient? gradient;
   final Color? borderColor;
+  final List<BoxShadow>? shadows;
   final VoidCallback? onTap;
 
   @override
@@ -387,31 +435,33 @@ class _SoftCardState extends State<SoftCard> {
     final activeHover = interactive && _hovered;
 
     final resolvedBorder = activeHover
-        ? c.accent.withValues(alpha: 0.34)
+        ? c.accent.withValues(alpha: 0.28)
         : (widget.borderColor ?? c.border);
 
-    final shadows = activeHover
-        ? [
-            BoxShadow(
-              color: c.accent.withValues(alpha: 0.09),
-              blurRadius: 20,
-              offset: const Offset(0, 8),
-            ),
-            BoxShadow(
-              color: c.cardShadow,
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ]
-        : [
-            BoxShadow(
-              color: c.cardShadow,
-              blurRadius: 14,
-              offset: const Offset(0, 4),
-            ),
-          ];
+    final shadows = widget.shadows ??
+        (activeHover
+            ? [
+                BoxShadow(
+                  color: c.accent.withValues(alpha: 0.10),
+                  blurRadius: 22,
+                  offset: const Offset(0, 8),
+                ),
+                BoxShadow(
+                  color: c.cardShadow,
+                  blurRadius: 10,
+                  offset: const Offset(0, 2),
+                ),
+              ]
+            : [
+                BoxShadow(
+                  color: c.cardShadow,
+                  blurRadius: 18,
+                  offset: const Offset(0, 4),
+                ),
+              ]);
 
     final cardBody = AnimatedContainer(
+      key: ValueKey(Theme.of(context).brightness),
       duration: const Duration(milliseconds: 160),
       curve: Curves.easeOut,
       decoration: BoxDecoration(

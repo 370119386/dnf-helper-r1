@@ -430,6 +430,7 @@ class AppController extends ChangeNotifier {
 
     await logger.startRunLog('DNF Helper Run');
 
+    var helperRefreshed = false;
     try {
       final summary = await runActivitiesBatch(
         account: configStore.getAccount(),
@@ -438,6 +439,16 @@ class AppController extends ChangeNotifier {
         fetcher: httpClient.fetch,
         cookieResolver: CookieJarResolver(cookieJar),
         roleProvider: gameDataService.getRoles,
+        onRefreshHelperAuth: () async {
+          final refreshed = await authService.refreshHelperSessionSilently(
+            configStore.getAccount(),
+          );
+          if (refreshed.ok) {
+            helperRefreshed = true;
+            return refreshed.account;
+          }
+          return null;
+        },
         cancelToken: _cancelToken,
         onProgress: (done, total, actName) {
           completedSteps = done;
@@ -456,7 +467,7 @@ class AppController extends ChangeNotifier {
       );
       latestSummary = summary;
       history = await configStore.appendHistory(summary);
-      if (summary.authExpired) {
+      if (summary.authExpired || helperRefreshed) {
         await refreshAuth();
       }
     } finally {

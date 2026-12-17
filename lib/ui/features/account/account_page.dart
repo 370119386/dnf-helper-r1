@@ -295,8 +295,8 @@ class _AccountPageState extends State<AccountPage> {
                       Text(
                         '我的与设置',
                         style: TextStyle(
-                          fontSize: wide ? 23 : 20,
-                          fontWeight: FontWeight.w700,
+                          fontSize: wide ? 22 : 20,
+                          fontWeight: FontWeight.w600,
                           color: c.textPrimary,
                         ),
                       ),
@@ -327,7 +327,7 @@ class _AccountPageState extends State<AccountPage> {
                                             : '未登录 QQ 账号',
                                         style: TextStyle(
                                           fontSize: 17,
-                                          fontWeight: FontWeight.w700,
+                                          fontWeight: FontWeight.w600,
                                           color: c.textPrimary,
                                         ),
                                       ),
@@ -523,7 +523,7 @@ class _AccountPageState extends State<AccountPage> {
                                     child: Text(
                                       '凭据与 Cookie（${auth?.cookieCount ?? 0} 条）仅保存在本机，纯直连腾讯官方接口。',
                                       style: TextStyle(
-                                        fontSize: 12,
+                                        fontSize: 13,
                                         color: c.textSecondary,
                                       ),
                                     ),
@@ -543,31 +543,33 @@ class _AccountPageState extends State<AccountPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Wrap(
-                              alignment: WrapAlignment.spaceBetween,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              spacing: 10,
-                              runSpacing: 8,
-                              children: [
-                                Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.person_pin_circle_outlined,
-                                      size: 19,
-                                      color: c.gold,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      '默认大区与领奖角色',
-                                      style: TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w700,
-                                        color: c.textPrimary,
+                            SizedBox(
+                              width: double.infinity,
+                              child: Wrap(
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 10,
+                                runSpacing: 8,
+                                children: [
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.person_pin_circle_outlined,
+                                        size: 19,
+                                        color: c.gold,
                                       ),
-                                    ),
-                                  ],
-                                ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        '默认大区与领奖角色',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w600,
+                                          color: c.textPrimary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 Wrap(
                                   spacing: 8,
                                   runSpacing: 6,
@@ -607,6 +609,7 @@ class _AccountPageState extends State<AccountPage> {
                                   ],
                                 ),
                               ],
+                              ),
                             ),
                             if (ctrl.scanMessage != null) ...[
                               const SizedBox(height: 12),
@@ -755,8 +758,8 @@ class _AccountPageState extends State<AccountPage> {
                                 Text(
                                   '外观与执行设置',
                                   style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
                                     color: c.textPrimary,
                                   ),
                                 ),
@@ -1097,45 +1100,48 @@ class _AccountPageState extends State<AccountPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 10,
-            runSpacing: 8,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.cloud_done_outlined, size: 19, color: c.gold),
-                  const SizedBox(width: 8),
-                  Text(
-                    '云端定时托管',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: c.textPrimary,
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.cloud_done_outlined, size: 19, color: c.gold),
+                    const SizedBox(width: 8),
+                    Text(
+                      '云端定时托管',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: c.textPrimary,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  StatusPill(
-                    label: hosted ? '已同步托管' : '未启动托管',
-                    color: hosted ? c.success : c.textMuted,
-                    backgroundColor:
-                        hosted ? c.successSoft : c.surfaceElevated,
-                  ),
-                ],
-              ),
-              OutlinedButton.icon(
-                onPressed: () => _showCloudServerDialog(ctrl),
-                icon: const Icon(Icons.dns_outlined, size: 16),
-                label: const Text('设置服务器'),
-              ),
-            ],
+                    const SizedBox(width: 8),
+                    StatusPill(
+                      label: hosted ? '已同步托管' : '未启动托管',
+                      color: hosted ? c.success : c.textMuted,
+                      backgroundColor:
+                          hosted ? c.successSoft : c.surfaceElevated,
+                    ),
+                  ],
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _showCloudServerDialog(ctrl),
+                  icon: const Icon(Icons.dns_outlined, size: 16),
+                  label: const Text('设置服务器'),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 10),
           Text(
             '每日 12:00 (UTC+8) 云端自动执行服务器下发的最新活动规则；填入 IYUU Token 可接收微信战报（支持多账号，留空则不推送）。',
-            style: TextStyle(fontSize: 12.5, color: c.textSecondary),
+            style: TextStyle(fontSize: 13, color: c.textSecondary),
           ),
           const SizedBox(height: 12),
           Container(
@@ -1151,14 +1157,14 @@ class _AccountPageState extends State<AccountPage> {
               children: [
                 Text(
                   '服务器：${hasServer ? st.cloudServerUrl : '未设置'}',
-                  style: TextStyle(fontSize: 12, color: c.textSecondary),
+                  style: TextStyle(fontSize: 13, color: c.textSecondary),
                 ),
                 Text(
                   'API Key：${hasKey ? '已配置' : '未填写（必填）'}',
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: 13,
                     color: hasKey ? c.success : c.warn,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
                 Text(

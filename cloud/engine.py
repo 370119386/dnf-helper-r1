@@ -2262,13 +2262,84 @@ def _level_from_outcome(outcome: str) -> str:
     return "error"
 
 
+async def refresh_helper_token_silently(
+    client: httpx.AsyncClient,
+    account: dict[str, Any],
+) -> tuple[bool, dict[str, Any], str]:
+    """Silently renew DNF Assistant short-lived session token using the 90-day QQ OAuth openid + accessToken."""
+    helper = account.get("helperAuth") if isinstance(account.get("helperAuth"), dict) else {}
+    openid = str(helper.get("openid") or "").strip()
+    access_token = str(helper.get("accessToken") or "").strip()
+    if not openid or not access_token:
+        return False, account, "缺少 90 天 QQ 授权凭据（openid/accessToken），无法静默续期"
+
+    payload = {
+        "loginType": "qqConnect",
+        "appId": K_CHRONICLE_APP_ID,
+        "keyType": "1",
+        "openid": openid,
+        "accessToken": access_token,
+        "expiresIn": "7776000",
+        "payToken": "",
+        "cGameId": K_CHRONICLE_GAME_ID,
+        "cCurrentGameId": K_CHRONICLE_GAME_ID,
+        "cSystem": "android",
+        "cClientVersionCode": K_CHRONICLE_VERSION_CODE,
+        "cClientVersionName": K_CHRONICLE_VERSION_NAME,
+        "cRand": str(int(time.time() * 1000)),
+    }
+    try:
+        res = await direct_fetch(
+            client,
+            CookieJar([]),
+            f"{K_NATIVE_API_BASE}/user/login",
+            method="POST",
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+                "User-Agent": f"GameHelper/{K_CHRONICLE_VERSION_NAME} Android",
+            },
+            body=urlencode(payload),
+        )
+        decoded = parse_loose_json(res.text_utf8())
+        if not isinstance(decoded, dict):
+            return False, account, "静默续期响应格式异常"
+        code = _as_int(decoded.get("returnCode") if decoded.get("returnCode") is not None else decoded.get("result"))
+        data = decoded.get("data")
+        if code == 0 and isinstance(data, dict) and data.get("userId") and data.get("token"):
+            new_user_id = str(data.get("userId") or "").strip()
+            new_token = str(data.get("token") or "").strip()
+            if not new_user_id or not new_token:
+                return False, account, "静默续期未返回有效 token"
+            raw_uin = re.sub(r"\D", "", str(data.get("uin") or ""))
+            next_helper = {
+                **helper,
+                "userId": new_user_id,
+                "token": new_token,
+            }
+            if raw_uin:
+                next_helper["uin"] = raw_uin
+            updated_account = {
+                **account,
+                "helperAuth": next_helper,
+                "lastLoginAt": now_shanghai_iso(),
+            }
+            return True, updated_account, "DNF 助手已使用 90 天授权无感续期并在线"
+        msg = str(decoded.get("returnMsg") or decoded.get("msg") or "")
+        return False, account, f"自动续期失败（code={code}{' ' + msg if msg else ''}）"
+    except Exception as exc:
+        return False, account, f"自动续期网络异常：{exc}"
+
+
 async def probe_account_auth(
     account: dict[str, Any],
     cookies: list[dict[str, Any]],
+    *,
+    on_account_updated: Optional[Callable[[dict[str, Any]], None]] = None,
 ) -> dict[str, Any]:
     """Actively probe both core auth channels online:
     1) QQ Connect (official web + Xinyue Ceiba) via ams.game.qq.com/ams/userLoginSvr
     2) DNF Assistant (Chronicle 4.0) via dzhu.qq.com/yoyo/dnf/getusertasklist
+       (with automatic silent renewal via saved 90-day openid+accessToken if short token expired)
     """
     cookie_jar = CookieJar(cookies)
     dnf_cookies = cookie_jar.get_cookies_map_for_url("https://dnf.qq.com/")
@@ -2321,21 +2392,29 @@ async def probe_account_auth(
         except Exception:
             return "unknown", "网络异常，暂无法在线校验官网登录态"
 
-    async def _probe_helper(client: httpx.AsyncClient) -> tuple[str, str]:
-        user_id = str(helper.get("userId") or "").strip()
-        token = str(helper.get("token") or "").strip()
+    async def _probe_helper(
+        client: httpx.AsyncClient,
+        cur_account: dict[str, Any],
+        *,
+        allow_silent_refresh: bool = True,
+    ) -> tuple[str, str]:
+        cur_helper = cur_account.get("helperAuth") if isinstance(cur_account.get("helperAuth"), dict) else {}
+        user_id = str(cur_helper.get("userId") or "").strip()
+        token = str(cur_helper.get("token") or "").strip()
         if not user_id or not token:
             return "none", "DNF 助手未登录"
         try:
-            raw_uin = str(helper.get("uin") or account.get("uin") or "")
+            raw_uin = str(cur_helper.get("uin") or cur_account.get("uin") or "")
             uin = raw_uin if re.fullmatch(r"\d{5,15}", raw_uin) else re.sub(r"^QC:", "", raw_uin, flags=re.IGNORECASE)
-            sub_game_id = str(helper.get("cGameId") or "").strip() or K_CHRONICLE_SUB_GAME_ID
-            s_role_id = str(account.get("roleId") or "").strip()
-            unique_role_id = str(helper.get("uniqueRoleId") or "").strip() or s_role_id
+            sub_game_id = str(cur_helper.get("cGameId") or "").strip() or K_CHRONICLE_SUB_GAME_ID
+            s_role_id = str(cur_account.get("roleId") or "").strip()
+            unique_role_id = str(cur_helper.get("uniqueRoleId") or "").strip() or s_role_id
+            helper_openid = str(cur_helper.get("openid") or openid or "").strip()
+            helper_access_token = str(cur_helper.get("accessToken") or access_token or "").strip()
             payload: dict[str, str] = {
                 "userId": user_id,
                 "gameId": K_CHRONICLE_GAME_ID,
-                "sPartition": str(account.get("areaId") or "").strip(),
+                "sPartition": str(cur_account.get("areaId") or "").strip(),
                 "sRoleId": s_role_id,
                 "game_code": "dnf",
                 "token": token,
@@ -2350,10 +2429,10 @@ async def probe_account_auth(
                 "cRand": str(int(time.time() * 1000)),
                 "tghappid": K_CHRONICLE_TGH_APP_ID,
             }
-            if openid:
-                payload["appOpenid"] = openid
-            if access_token:
-                payload["accessToken"] = access_token
+            if helper_openid:
+                payload["appOpenid"] = helper_openid
+            if helper_access_token:
+                payload["accessToken"] = helper_access_token
             sig = sign_chronicle_request("POST", "/yoyo/dnf/getusertasklist", payload)
             body = urlencode({**payload, "sig": sig})
             res = await direct_fetch(
@@ -2378,15 +2457,31 @@ async def probe_account_auth(
             if code == 0:
                 return "valid", "DNF 助手登录态有效"
             if code in (-30003, -30001, 10001, 401) or re.search(r"过期|失效|登录|token", msg, re.IGNORECASE):
-                return "expired", "DNF 助手登录态已过期（可能被手机端顶掉），请重新「QQ 一码双登」"
+                if allow_silent_refresh:
+                    ok, refreshed_account, _ = await refresh_helper_token_silently(client, cur_account)
+                    if ok:
+                        if on_account_updated is not None:
+                            on_account_updated(refreshed_account)
+                        re_state, re_msg = await _probe_helper(
+                            client,
+                            refreshed_account,
+                            allow_silent_refresh=False,
+                        )
+                        if re_state == "valid":
+                            return "valid", "DNF 助手已无感自动续期并在线"
+                        return re_state, re_msg
+                return "expired", "DNF 助手登录态已过期（自动续期失败），请重新「QQ 一码双登」"
             return "unknown", f"DNF 助手状态待确认（code={code}）"
-        except Exception:
+        except Exception as exc:
+            err_s = str(exc).lower()
+            if "timeout" in err_s or "timed out" in err_s:
+                return "unknown", "连接 dzhu.qq.com 超时，暂无法验证助手状态"
             return "unknown", "网络异常，暂无法在线校验 DNF 助手登录态"
 
     async with httpx.AsyncClient(timeout=10.0) as client:
         (web_state, web_msg), (helper_state, helper_msg) = await asyncio.gather(
             _probe_web(client),
-            _probe_helper(client),
+            _probe_helper(client, account),
         )
 
     return {
@@ -2411,11 +2506,14 @@ async def run_activities_batch(
     on_progress: Optional[Callable[[int, int, str, str], None]] = None,
     on_log: Optional[Callable[[dict[str, str]], None]] = None,
     on_step_result: Optional[Callable[[dict[str, Any]], None]] = None,
+    on_account_updated: Optional[Callable[[dict[str, Any]], None]] = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, str]]]:
     """Execute all enabled activities for one account and return (summary, updated_cookies, logs)."""
     run_id = str(uuid.uuid4())
     started_at = now_shanghai_iso()
     cookie_jar = CookieJar(cookies)
+    working_account = dict(account)
+    helper_refreshed = False
     results: list[dict[str, Any]] = []
     all_rewards: list[str] = []
     logs: list[dict[str, str]] = []
@@ -2462,6 +2560,7 @@ async def run_activities_batch(
 
     async with httpx.AsyncClient(timeout=20.0) as client:
         for act_idx, act in enumerate(enabled_activities):
+            act_id = str(act.get("id") or "")
             act_name = str(act.get("name") or "")
             enabled_steps = [
                 s for s in (act.get("steps") or []) if isinstance(s, dict) and s.get("enabled", True) is not False
@@ -2473,6 +2572,7 @@ async def run_activities_batch(
 
             for idx, step in enumerate(enabled_steps):
                 step_name = str(step.get("name") or "")
+                step_kind = str(step.get("kind") or "").lower()
                 if on_progress is not None:
                     on_progress(completed_steps, total_steps_planned, act_name, step_name)
 
@@ -2493,13 +2593,54 @@ async def run_activities_batch(
                         await asyncio.sleep(backoff_s)
 
                     res = await execute_activity_step(
-                        account=account,
+                        account=working_account,
                         activity=act,
                         step=step,
                         client=client,
                         cookie_jar=cookie_jar,
                         on_sub_log=lambda lvl, msg: emit(lvl, msg, activity_name=act_name, step_name=step_name),
                     )
+                    if (
+                        step_kind == "chronicle"
+                        and res["outcome"] == "auth_expired"
+                        and not helper_refreshed
+                    ):
+                        helper_refreshed = True
+                        emit(
+                            "info",
+                            "检测到 DNF 助手短期 token 失效，正在使用 90 天 QQ 授权无感自动续期...",
+                            activity_name=act_name,
+                            step_name=step_name,
+                        )
+                        ok, refreshed_acc, refresh_msg = await refresh_helper_token_silently(
+                            client,
+                            working_account,
+                        )
+                        if ok:
+                            working_account = refreshed_acc
+                            if on_account_updated is not None:
+                                on_account_updated(working_account)
+                            emit(
+                                "success",
+                                "DNF 助手无感续期成功，正在自动重试当前编年步骤...",
+                                activity_name=act_name,
+                                step_name=step_name,
+                            )
+                            res = await execute_activity_step(
+                                account=working_account,
+                                activity=act,
+                                step=step,
+                                client=client,
+                                cookie_jar=cookie_jar,
+                                on_sub_log=lambda lvl, msg: emit(lvl, msg, activity_name=act_name, step_name=step_name),
+                            )
+                        else:
+                            emit(
+                                "warn",
+                                f"DNF 助手无感续期未成功：{refresh_msg}",
+                                activity_name=act_name,
+                                step_name=step_name,
+                            )
                     final_res = res
                     if res["outcome"] != "rate_limited" or attempt == max_retries:
                         break
