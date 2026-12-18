@@ -7,7 +7,6 @@ import 'package:uuid/uuid.dart';
 import '../../domain/models/account_models.dart';
 import 'ams_engine.dart';
 import 'chronicle_engine.dart';
-import 'config_store.dart';
 import 'cookie_jar_store.dart';
 import 'direct_http_client.dart';
 import 'file_logger.dart';
@@ -49,8 +48,8 @@ String computeOpenSdkSign(String timeSec) {
 
 /// Build signed DNF Assistant OpenSDK OAuth QR login URL.
 String buildDnfHelperOAuthUrl([int? nowMs]) {
-  final timeSec =
-      ((nowMs ?? DateTime.now().millisecondsSinceEpoch) ~/ 1000).toString();
+  final timeSec = ((nowMs ?? DateTime.now().millisecondsSinceEpoch) ~/ 1000)
+      .toString();
   final sign = computeOpenSdkSign(timeSec);
   final uri = Uri.https('openmobile.qq.com', '/oauth2.0/m_authorize', {
     'response_type': 'token',
@@ -90,8 +89,10 @@ class OAuthTokenFragment {
 }
 
 OAuthTokenFragment? parseAuthRedirectFragment(String urlStr) {
-  if (!RegExp(r'^auth://tauth\.qq\.com', caseSensitive: false)
-      .hasMatch(urlStr)) {
+  if (!RegExp(
+    r'^auth://tauth\.qq\.com',
+    caseSensitive: false,
+  ).hasMatch(urlStr)) {
     return null;
   }
   final hashIdx = urlStr.indexOf('#');
@@ -138,16 +139,18 @@ class CookieJarResolver implements CookieResolver {
 
 class AuthService {
   AuthService({
-    required this.configStore,
+    required this.readAccount,
+    required this.writeAccount,
     required this.cookieJar,
     required this.httpClient,
-    required this.logger,
+    this.logger,
   });
 
-  final ConfigStore configStore;
+  final AccountProfile Function() readAccount;
+  final Future<AccountProfile> Function(AccountProfile) writeAccount;
   final CookieJarStore cookieJar;
   final DirectHttpClient httpClient;
-  final FileLogger logger;
+  final FileLogger? logger;
   bool _autoHydrating = false;
 
   QcAuthCredentials? getQcCredentials() {
@@ -169,14 +172,9 @@ class AuthService {
   }
 
   Future<
-      ({
-        String? nickName,
-        String? face,
-        ChannelAuthState state,
-        String message,
-      })> fetchQcProfile(
-    QcAuthCredentials qc,
-  ) async {
+    ({String? nickName, String? face, ChannelAuthState state, String message})
+  >
+  fetchQcProfile(QcAuthCredentials qc) async {
     try {
       final cb = 'miloJsonpCb_${10000 + _rand.nextInt(90000)}';
       final uri = Uri.https('ams.game.qq.com', '/ams/userLoginSvr', {
@@ -234,7 +232,8 @@ class AuthService {
     }
   }
 
-  Future<({ChannelAuthState state, String message})> _probeLegacyWebSession() async {
+  Future<({ChannelAuthState state, String message})>
+  _probeLegacyWebSession() async {
     try {
       final cb = 'miloJsonpCb_${10000 + _rand.nextInt(90000)}';
       final uri = Uri.https('ams.game.qq.com', '/ams/userLoginSvr', {
@@ -248,10 +247,7 @@ class AuthService {
       );
       final parsed = parseLooseJson(res.textUtf8());
       if (parsed == null) {
-        return (
-          state: ChannelAuthState.unknown,
-          message: '官网登录态响应异常，暂无法确认',
-        );
+        return (state: ChannelAuthState.unknown, message: '官网登录态响应异常，暂无法确认');
       }
       final valid = parsed['isLogin']?.toString() == '1';
       return (
@@ -259,15 +255,12 @@ class AuthService {
         message: valid ? '官网登录态有效' : '官网登录态已过期，请重新「QQ 一码双登」',
       );
     } catch (_) {
-      return (
-        state: ChannelAuthState.unknown,
-        message: '网络异常，暂无法在线验证官网登录态',
-      );
+      return (state: ChannelAuthState.unknown, message: '网络异常，暂无法在线验证官网登录态');
     }
   }
 
   Future<({bool ok, AccountProfile account, String message})>
-      refreshHelperSessionSilently(AccountProfile account) async {
+  refreshHelperSessionSilently(AccountProfile account) async {
     final helper = account.helperAuth;
     if (helper == null) {
       return (ok: false, account: account, message: '缺少 DNF 助手凭据');
@@ -329,31 +322,38 @@ class AuthService {
         if (newUserId.isEmpty || newToken.isEmpty) {
           return (ok: false, account: account, message: '静默续期未返回有效 token');
         }
-        final numericUin =
-            (data['uin']?.toString() ?? '').replaceAll(RegExp(r'\D'), '');
+        final numericUin = (data['uin']?.toString() ?? '').replaceAll(
+          RegExp(r'\D'),
+          '',
+        );
+        final expectedUin = normalizeUin(helper.uin ?? account.uin);
+        final refreshedUin = normalizeUin(numericUin);
+        final sameIdentity = expectedUin != null && refreshedUin != null
+            ? expectedUin == refreshedUin
+            : newUserId == helper.userId;
+        if (!sameIdentity) {
+          return (ok: false, account: account, message: '续期返回的账号与当前账号不一致');
+        }
         final nextCreds = helper.copyWith(
           userId: newUserId,
           token: newToken,
           uin: numericUin.isNotEmpty ? numericUin : helper.uin,
         );
-        final updated = await configStore.updateAccount(
+        final updated = await writeAccount(
           account.copyWith(
             helperAuth: nextCreds,
+            helperIdentity: newUserId,
             lastLoginAt: DateTime.now().toIso8601String(),
           ),
         );
-        await logger.logApp(
+        await logger?.logApp(
           'HELPER_AUTH',
           'Silent refresh succeeded for userId=$newUserId',
         );
-        return (
-          ok: true,
-          account: updated,
-          message: 'DNF 助手已使用 90 天授权无感续期并在线',
-        );
+        return (ok: true, account: updated, message: 'DNF 助手已使用 90 天授权无感续期并在线');
       }
       final msg = (decoded['returnMsg'] ?? decoded['msg'] ?? '').toString();
-      await logger.logApp(
+      await logger?.logApp(
         'HELPER_AUTH',
         'Silent refresh rejected code=$code msg=$msg',
       );
@@ -363,13 +363,13 @@ class AuthService {
         message: '自动续期失败（code=$code${msg.isNotEmpty ? ' $msg' : ''}）',
       );
     } catch (e) {
-      await logger.logApp('HELPER_AUTH', 'Silent refresh error: $e');
+      await logger?.logApp('HELPER_AUTH', 'Silent refresh error: $e');
       return (ok: false, account: account, message: '自动续期网络异常：$e');
     }
   }
 
   Future<({ChannelAuthState state, String message, AccountProfile account})>
-      probeHelperAuth(
+  probeHelperAuth(
     AccountProfile account, {
     bool allowSilentRefresh = true,
   }) async {
@@ -388,11 +388,13 @@ class AuthService {
       final uin = RegExp(r'^\d{5,15}$').hasMatch(rawUin)
           ? rawUin
           : rawUin.replaceFirst(RegExp(r'^QC:', caseSensitive: false), '');
-      final subGameId =
-          helper.cGameId.trim().isNotEmpty ? helper.cGameId.trim() : kChronicleSubGameId;
+      final subGameId = helper.cGameId.trim().isNotEmpty
+          ? helper.cGameId.trim()
+          : kChronicleSubGameId;
       final sRoleId = account.roleId.trim();
-      final uniqueRoleId =
-          (helper.uniqueRoleId.trim().isNotEmpty ? helper.uniqueRoleId.trim() : sRoleId);
+      final uniqueRoleId = (helper.uniqueRoleId.trim().isNotEmpty
+          ? helper.uniqueRoleId.trim()
+          : sRoleId);
       final dnfCookies = cookieJar.getCookiesMapForUrl('https://dnf.qq.com/');
       final appOpenid = (helper.openid?.trim().isNotEmpty ?? false)
           ? helper.openid!.trim()
@@ -421,11 +423,16 @@ class AuthService {
         'cRand': DateTime.now().millisecondsSinceEpoch.toString(),
         'tghappid': kChronicleTghAppId,
       };
-      final sig = signChronicleRequest('POST', '/yoyo/dnf/getusertasklist', payload);
-      final body = {...payload, 'sig': sig}
-          .entries
-          .map((e) =>
-              '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}')
+      final sig = signChronicleRequest(
+        'POST',
+        '/yoyo/dnf/getusertasklist',
+        payload,
+      );
+      final body = {...payload, 'sig': sig}.entries
+          .map(
+            (e) =>
+                '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}',
+          )
           .join('&');
       final res = await httpClient.fetch(
         'https://dzhu.qq.com/yoyo/dnf/getusertasklist',
@@ -494,7 +501,8 @@ class AuthService {
       );
     } catch (e) {
       final errStr = e.toString().toLowerCase();
-      final isTimeout = errStr.contains('timeout') || errStr.contains('timed out');
+      final isTimeout =
+          errStr.contains('timeout') || errStr.contains('timed out');
       return (
         state: ChannelAuthState.unknown,
         message: isTimeout
@@ -516,7 +524,8 @@ class AuthService {
     if (supertoken.isEmpty || superkey.isEmpty) {
       return (
         ok: false,
-        detail: 'ptlogin2 cookies=[${ptMap.keys.join(',')}] (no supertoken/superkey)',
+        detail:
+            'ptlogin2 cookies=[${ptMap.keys.join(',')}] (no supertoken/superkey)',
       );
     }
 
@@ -540,7 +549,9 @@ class AuthService {
           headers: const {'Referer': 'https://xui.ptlogin2.qq.com/'},
         );
         final text = res.textUtf8();
-        final match = RegExp(r"ptui_auth_CB\('0','(https?://[^']+)'").firstMatch(text);
+        final match = RegExp(
+          r"ptui_auth_CB\('0','(https?://[^']+)'",
+        ).firstMatch(text);
         final jumpUrl = match?.group(1);
         if (jumpUrl != null && jumpUrl.isNotEmpty) {
           await httpClient.fetch(
@@ -601,7 +612,7 @@ class AuthService {
         );
         if (probe.state == ChannelAuthState.valid) {
           final ttl = int.tryParse(fallbackExpiresIn ?? '') ?? (7 * 24 * 3600);
-          final account = configStore.getAccount();
+          final account = readAccount();
           await cookieJar.syncQqConnectDomains(
             qc: QcAuthCredentials(
               acctype: 'qc',
@@ -617,11 +628,13 @@ class AuthService {
       }
       return (
         ok: false,
-        message: '未找到 graph.qq.com p_skey（${pt4Detail.isNotEmpty ? pt4Detail : '无 pt4 票据'}）',
+        message:
+            '未找到 graph.qq.com p_skey（${pt4Detail.isNotEmpty ? pt4Detail : '无 pt4 票据'}）',
       );
     }
 
-    const redirectUri = 'https://milo.qq.com/comm-htdocs/login/qc_redirect.html';
+    const redirectUri =
+        'https://milo.qq.com/comm-htdocs/login/qc_redirect.html';
     final gtk = computeGtk(pSkey);
     final formBody = Uri(
       queryParameters: {
@@ -696,7 +709,7 @@ class AuthService {
 
     final ttl =
         int.tryParse(parsed['expires_in']?.toString() ?? '') ?? (7 * 24 * 3600);
-    final account = configStore.getAccount();
+    final account = readAccount();
     await cookieJar.syncQqConnectDomains(
       qc: QcAuthCredentials(
         acctype: 'qc',
@@ -749,14 +762,19 @@ class AuthService {
           body: body,
         );
         final decoded = jsonDecode(res.textUtf8());
-        final resolved =
-            extractUniqueRoleIdFromPayload(decoded, targetRoleId: targetRoleId);
+        final resolved = extractUniqueRoleIdFromPayload(
+          decoded,
+          targetRoleId: targetRoleId,
+        );
         if (resolved != null && resolved.isNotEmpty) {
-          await logger.logApp('HELPER_AUTH', 'Resolved uniqueRoleId=$resolved via ${p.ep}');
+          await logger?.logApp(
+            'HELPER_AUTH',
+            'Resolved uniqueRoleId=$resolved via ${p.ep}',
+          );
           return resolved;
         }
       } catch (e) {
-        await logger.logApp('HELPER_AUTH', 'Failed ${p.ep}: $e');
+        await logger?.logApp('HELPER_AUTH', 'Failed ${p.ep}: $e');
       }
     }
     return null;
@@ -764,7 +782,7 @@ class AuthService {
 
   /// Complete DNF Assistant + Official Web dual login from an `auth://tauth.qq.com/` fragment.
   Future<({bool ok, DnfHelperCredentials? creds, String message})>
-      exchangeForHelperCredentials(OAuthTokenFragment frag) async {
+  exchangeForHelperCredentials(OAuthTokenFragment frag) async {
     var openid = frag.openid;
     if (openid == null || openid.isEmpty) {
       for (final meBase in const [
@@ -815,9 +833,9 @@ class AuthService {
       body: formBody,
     );
     final loginText = loginRes.textUtf8();
-    await logger.logApp(
+    await logger?.logApp(
       'HELPER_AUTH',
-      '/user/login status=${loginRes.statusCode} body=${loginText.length > 260 ? loginText.substring(0, 260) : loginText}',
+      '/user/login status=${loginRes.statusCode}',
     );
 
     try {
@@ -829,11 +847,13 @@ class AuthService {
       if (data is Map<String, dynamic> &&
           data['userId'] != null &&
           data['token'] != null) {
-        final current = configStore.getAccount();
+        final current = readAccount();
         final userId = data['userId'].toString();
         final token = data['token'].toString();
-        final numericUin =
-            (data['uin']?.toString() ?? '').replaceAll(RegExp(r'\D'), '');
+        final numericUin = (data['uin']?.toString() ?? '').replaceAll(
+          RegExp(r'\D'),
+          '',
+        );
         final rawAvatar = data['avatar']?.toString() ?? '';
         final resolvedAvatar = rawAvatar.isNotEmpty
             ? rawAvatar.replaceFirst(
@@ -869,7 +889,7 @@ class AuthService {
           accessToken: frag.accessToken,
         );
 
-        await configStore.updateAccount(
+        await writeAccount(
           current.copyWith(
             helperAuth: creds,
             uin: numericUin.isNotEmpty ? numericUin : current.uin,
@@ -891,7 +911,7 @@ class AuthService {
               ? '（${hydrated.message}）'
               : '（官网同步提示：${hydrated.message}）';
         } catch (e) {
-          await logger.logApp('HELPER_AUTH', 'Silent web hydration error: $e');
+          await logger?.logApp('HELPER_AUTH', 'Silent web hydration error: $e');
         }
 
         return (
@@ -904,9 +924,10 @@ class AuthService {
       return (
         ok: false,
         creds: null,
-        message: (json['returnMsg'] ??
-                '换取助手凭据失败（code=${json['returnCode'] ?? json['result']}）')
-            .toString(),
+        message:
+            (json['returnMsg'] ??
+                    '换取助手凭据失败（code=${json['returnCode'] ?? json['result']}）')
+                .toString(),
       );
     } catch (e) {
       return (ok: false, creds: null, message: '解析助手登录响应失败：$e');
@@ -933,7 +954,8 @@ class AuthService {
           domain: item.label,
           hasUin: uin != null || (map['openid']?.isNotEmpty ?? false),
           hasSkey: hasSkey || (map['access_token']?.isNotEmpty ?? false),
-          hasPSkey: hasPSkey ||
+          hasPSkey:
+              hasPSkey ||
               (map['acctype'] == 'qc' && (map['openid']?.isNotEmpty ?? false)),
           gtk: secret != null ? computeGtk(secret) : null,
         ),
@@ -961,7 +983,7 @@ class AuthService {
       }
     }
 
-    var account = configStore.getAccount();
+    var account = readAccount();
     final qc = getQcCredentials();
     ChannelAuthState webState = ChannelAuthState.none;
     String webMessage = '官网与心悦未登录';
@@ -1015,27 +1037,32 @@ class AuthService {
           numericUin: account.helperAuth?.uin ?? account.uin ?? detectedUin,
         );
       }
-      final existingNumUin = (account.helperAuth?.uin != null &&
+      final existingNumUin =
+          (account.helperAuth?.uin != null &&
               RegExp(r'^\d{5,15}$').hasMatch(account.helperAuth!.uin!))
           ? account.helperAuth!.uin
           : ((account.uin != null &&
-                  RegExp(r'^\d{5,15}$').hasMatch(account.uin!))
-              ? account.uin
-              : null);
+                    RegExp(r'^\d{5,15}$').hasMatch(account.uin!))
+                ? account.uin
+                : null);
       final resolvedUin = detectedUin ?? existingNumUin;
-      final displayId = resolvedUin ??
+      final displayId =
+          resolvedUin ??
           (qc != null
               ? 'QC:${qc.openid.length >= 8 ? qc.openid.substring(0, 8) : qc.openid}'
               : null);
       final nextNick = qcNick ?? account.nickname;
-      final nextAvatar = qcFace ??
-          (resolvedUin != null ? getQqAvatarUrl(resolvedUin) : account.avatarUrl);
+      final nextAvatar =
+          qcFace ??
+          (resolvedUin != null
+              ? getQqAvatarUrl(resolvedUin)
+              : account.avatarUrl);
 
       if ((displayId != null && account.uin != displayId) ||
           nextNick != account.nickname ||
           nextAvatar != account.avatarUrl ||
           account.lastLoginAt == null) {
-        account = await configStore.updateAccount(
+        account = await writeAccount(
           account.copyWith(
             uin: displayId ?? account.uin,
             nickname: nextNick,
@@ -1049,8 +1076,10 @@ class AuthService {
     final label = (account.nickname?.isNotEmpty ?? false)
         ? '${account.nickname}${detectedUin != null ? ' (QQ $detectedUin)' : ''}'
         : (detectedUin != null
-            ? 'QQ $detectedUin'
-            : (account.uin?.isNotEmpty ?? false ? 'QQ ${account.uin}' : 'QQ 账号'));
+              ? 'QQ $detectedUin'
+              : (account.uin?.isNotEmpty ?? false
+                    ? 'QQ ${account.uin}'
+                    : 'QQ 账号'));
 
     late final String message;
     if (webState == ChannelAuthState.valid &&
@@ -1093,13 +1122,11 @@ class AuthService {
 
   Future<AuthSnapshot> logout() async {
     await cookieJar.clear();
-    final current = configStore.getAccount();
-    await configStore.updateAccount(
+    final current = readAccount();
+    await writeAccount(
       current.copyWith(
-        uin: null,
-        nickname: null,
-        avatarUrl: null,
-        lastLoginAt: null,
+        uin: current.uin ?? current.helperAuth?.uin,
+        helperIdentity: current.helperIdentity ?? current.helperAuth?.userId,
         helperAuth: null,
       ),
     );

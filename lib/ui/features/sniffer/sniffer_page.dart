@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 
@@ -6,6 +7,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../../../data/services/auth_service.dart';
 import '../../../data/services/builtin_activities.dart';
+import '../../../data/services/cookie_jar_store.dart';
 import '../../app_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/webview_cookie_sync.dart';
@@ -22,7 +24,9 @@ class SnifferPage extends StatefulWidget {
 class _SnifferPageState extends State<SnifferPage> {
   final TextEditingController _urlCtrl = TextEditingController();
   InAppWebViewController? _webCtrl;
-  WebViewEnvironment? _webViewEnv;
+  AccountWebView? _browser;
+  late final String _accountId;
+  bool _opening = false;
   String? _activeUrl;
   String _activePortalName = '';
   double _progress = 0;
@@ -30,33 +34,41 @@ class _SnifferPageState extends State<SnifferPage> {
   @override
   void initState() {
     super.initState();
-    if (Platform.isWindows) {
-      getSharedWebViewEnvironment().then((env) {
-        if (mounted && env != null) {
-          setState(() => _webViewEnv = env);
-        }
-      });
-    }
+    _accountId = widget.controller.activeAccountId;
   }
 
   @override
   void dispose() {
+    final browser = _browser;
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(browser?.close()));
     _urlCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _openUrl(String rawUrl, {String portalName = ''}) async {
     var trimmed = rawUrl.trim();
-    if (trimmed.isEmpty) return;
+    if (trimmed.isEmpty || _opening) return;
     if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
       trimmed = 'https://$trimmed';
     }
-    _webViewEnv ??= await getSharedWebViewEnvironment();
-    await pushJarCookiesToWebView(
-      widget.controller.cookieJar,
-      targetUrl: trimmed,
-      webViewController: _webCtrl,
-    );
+    if (_browser == null) {
+      _opening = true;
+      try {
+        final browser = await AccountWebView.open(seed: widget.controller.cookieJar, targetUrl: trimmed);
+        if (!mounted) {
+          await browser.close();
+          return;
+        }
+        _browser = browser;
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('网页暂时无法打开，请重试')));
+        }
+        return;
+      } finally {
+        _opening = false;
+      }
+    }
     if (!mounted) return;
     setState(() {
       _activeUrl = trimmed;
@@ -69,19 +81,15 @@ class _SnifferPageState extends State<SnifferPage> {
   }
 
   Future<void> _closeBrowser() async {
-    if (_activeUrl != null) {
-      await pullWebViewCookiesToJar(
-        widget.controller.cookieJar,
-        extraUrls: [_activeUrl!],
-        webViewController: _webCtrl,
-      );
-      await widget.controller.refreshAuth();
-    }
+    final browser = _browser;
     setState(() {
       _activeUrl = null;
       _webCtrl = null;
+      _browser = null;
       _progress = 0;
     });
+    await WidgetsBinding.instance.endOfFrame;
+    await browser?.close();
   }
 
   Future<void> _openCapturedDrawer() async {
@@ -176,7 +184,7 @@ class _SnifferPageState extends State<SnifferPage> {
                 ),
               Expanded(
                 child: InAppWebView(
-                  webViewEnvironment: _webViewEnv,
+                  webViewEnvironment: _browser?.environment,
                   initialUserScripts: UnmodifiableListView([
                     UserScript(
                       source: kSnifferInterceptorJs,
@@ -215,13 +223,19 @@ class _SnifferPageState extends State<SnifferPage> {
                   },
                   onLoadStop: (ctrl, url) async {
                     final u = url?.toString();
-                    if (u != null && u.startsWith('http')) {
+                    final browser = _browser;
+                    if (mounted && browser != null && u != null && u.startsWith('http')) {
                       _urlCtrl.text = u;
+                      final observed = CookieJarStore();
                       await pullWebViewCookiesToJar(
-                        widget.controller.cookieJar,
+                        observed,
                         extraUrls: [u],
                         webViewController: ctrl,
+                        environment: browser.environment,
                       );
+                      if (mounted && identical(_browser, browser)) {
+                        await widget.controller.syncBrowserCookies(_accountId, observed);
+                      }
                     }
                   },
                 ),

@@ -69,6 +69,7 @@ class CookieJarStore {
 
   final String? filePath;
   final Map<String, StoredCookie> _cookies = {};
+  Future<void> _writes = Future.value();
 
   Future<void> load() async {
     final path = filePath;
@@ -96,14 +97,28 @@ class CookieJarStore {
     final path = filePath;
     if (path == null) return;
     final file = File(path);
-    if (!await file.parent.exists()) {
+    final body = const JsonEncoder.withIndent('  ').convert(exportCookiesJson());
+    final write = _writes.then((_) async {
       await file.parent.create(recursive: true);
+      final temp = File('$path.tmp');
+      await temp.writeAsString(body, flush: true);
+      await temp.rename(path);
+    });
+    _writes = write.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    await write;
+  }
+
+  Future<void> replaceCookies(Iterable<StoredCookie> cookies) async {
+    final previous = getAllCookies();
+    _cookies.clear();
+    setCookies(cookies);
+    try {
+      await save();
+    } catch (_) {
+      _cookies.clear();
+      setCookies(previous);
+      rethrow;
     }
-    final valid = _cookies.values.where((c) => !c.isExpired).toList();
-    await file.writeAsString(
-      const JsonEncoder.withIndent('  ')
-          .convert(valid.map((c) => c.toJson()).toList()),
-    );
   }
 
   int get count => _cookies.values.where((c) => !c.isExpired).length;
@@ -261,8 +276,5 @@ class CookieJarStore {
     await save();
   }
 
-  Future<void> clear() async {
-    _cookies.clear();
-    await save();
-  }
+  Future<void> clear() => replaceCookies(const []);
 }

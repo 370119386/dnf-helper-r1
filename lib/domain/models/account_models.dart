@@ -43,15 +43,15 @@ class DnfHelperCredentials {
   }
 
   Map<String, dynamic> toJson() => {
-        'userId': userId,
-        'token': token,
-        'uniqueRoleId': uniqueRoleId,
-        'cGameId': cGameId,
-        if (uin != null && uin!.isNotEmpty) 'uin': uin,
-        if (openid != null && openid!.isNotEmpty) 'openid': openid,
-        if (accessToken != null && accessToken!.isNotEmpty)
-          'accessToken': accessToken,
-      };
+    'userId': userId,
+    'token': token,
+    'uniqueRoleId': uniqueRoleId,
+    'cGameId': cGameId,
+    if (uin != null && uin!.isNotEmpty) 'uin': uin,
+    if (openid != null && openid!.isNotEmpty) 'openid': openid,
+    if (accessToken != null && accessToken!.isNotEmpty)
+      'accessToken': accessToken,
+  };
 
   factory DnfHelperCredentials.fromJson(Map<String, dynamic> json) {
     return DnfHelperCredentials(
@@ -80,6 +80,7 @@ class AccountProfile {
     this.roleName = '',
     this.lastLoginAt,
     this.helperAuth,
+    this.helperIdentity,
   });
 
   final String id;
@@ -94,6 +95,17 @@ class AccountProfile {
   final String roleName;
   final String? lastLoginAt;
   final DnfHelperCredentials? helperAuth;
+  final String? helperIdentity;
+
+  String get displayName {
+    if (nickname?.trim().isNotEmpty == true) return nickname!;
+    final qq = uin ?? helperAuth?.uin;
+    if (qq?.isNotEmpty == true && !qq!.startsWith('QC:')) return 'QQ $qq';
+    return label;
+  }
+
+  String get roleDescription =>
+      [areaName, roleName].where((part) => part.isNotEmpty).join(' · ');
 
   static const _unset = Object();
 
@@ -110,15 +122,19 @@ class AccountProfile {
     String? roleName,
     Object? lastLoginAt = _unset,
     Object? helperAuth = _unset,
+    Object? helperIdentity = _unset,
   }) {
     return AccountProfile(
       id: id ?? this.id,
       label: label ?? this.label,
       partition: partition ?? this.partition,
       uin: identical(uin, _unset) ? this.uin : uin as String?,
-      nickname: identical(nickname, _unset) ? this.nickname : nickname as String?,
-      avatarUrl:
-          identical(avatarUrl, _unset) ? this.avatarUrl : avatarUrl as String?,
+      nickname: identical(nickname, _unset)
+          ? this.nickname
+          : nickname as String?,
+      avatarUrl: identical(avatarUrl, _unset)
+          ? this.avatarUrl
+          : avatarUrl as String?,
       areaId: areaId ?? this.areaId,
       areaName: areaName ?? this.areaName,
       roleId: roleId ?? this.roleId,
@@ -129,30 +145,35 @@ class AccountProfile {
       helperAuth: identical(helperAuth, _unset)
           ? this.helperAuth
           : helperAuth as DnfHelperCredentials?,
+      helperIdentity: identical(helperIdentity, _unset)
+          ? this.helperIdentity
+          : helperIdentity as String?,
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'label': label,
-        'partition': partition,
-        'uin': uin,
-        'nickname': nickname,
-        'avatarUrl': avatarUrl,
-        'areaId': areaId,
-        'areaName': areaName,
-        'roleId': roleId,
-        'roleName': roleName,
-        'lastLoginAt': lastLoginAt,
-        if (helperAuth != null) 'helperAuth': helperAuth!.toJson(),
-      };
+    'id': id,
+    'label': label,
+    'partition': partition,
+    'uin': uin,
+    'nickname': nickname,
+    'avatarUrl': avatarUrl,
+    'areaId': areaId,
+    'areaName': areaName,
+    'roleId': roleId,
+    'roleName': roleName,
+    'lastLoginAt': lastLoginAt,
+    if (helperAuth != null) 'helperAuth': helperAuth!.toJson(),
+    if (helperIdentity != null) 'helperIdentity': helperIdentity,
+  };
 
   factory AccountProfile.fromJson(Map<String, dynamic> json) {
     final helperJson = json['helperAuth'];
     return AccountProfile(
       id: (json['id'] ?? 'default').toString(),
       label: (json['label'] ?? '默认 QQ 账号').toString(),
-      partition: (json['partition'] ?? 'persist:dnf-account-default').toString(),
+      partition: (json['partition'] ?? 'persist:dnf-account-default')
+          .toString(),
       uin: json['uin']?.toString(),
       nickname: json['nickname']?.toString(),
       avatarUrl: json['avatarUrl']?.toString(),
@@ -164,6 +185,7 @@ class AccountProfile {
       helperAuth: helperJson is Map<String, dynamic>
           ? DnfHelperCredentials.fromJson(helperJson)
           : null,
+      helperIdentity: json['helperIdentity']?.toString(),
     );
   }
 }
@@ -184,12 +206,7 @@ class AuthDomainStatus {
   final int? gtk;
 }
 
-enum ChannelAuthState {
-  none,
-  valid,
-  expired,
-  unknown,
-}
+enum ChannelAuthState { none, valid, expired, unknown }
 
 class AuthSnapshot {
   const AuthSnapshot({
@@ -203,9 +220,10 @@ class AuthSnapshot {
     ChannelAuthState? helperState,
     this.webMessage = '',
     this.helperMessage = '',
-  })  : webState =
-            webState ?? (loggedIn ? ChannelAuthState.valid : ChannelAuthState.none),
-        helperState = helperState ?? ChannelAuthState.none;
+  }) : webState =
+           webState ??
+           (loggedIn ? ChannelAuthState.valid : ChannelAuthState.none),
+       helperState = helperState ?? ChannelAuthState.none;
 
   final bool loggedIn;
   final AccountProfile account;
@@ -223,6 +241,20 @@ class AuthSnapshot {
   bool get isWebExpired => webState == ChannelAuthState.expired;
   bool get isHelperExpired => helperState == ChannelAuthState.expired;
   bool get hasAnyExpired => isWebExpired || isHelperExpired;
+
+  AuthSnapshot withAccount(AccountProfile profile, {int? cookieCount}) =>
+      AuthSnapshot(
+        loggedIn: loggedIn,
+        account: profile,
+        cookieCount: cookieCount ?? this.cookieCount,
+        domains: domains,
+        checkedAt: checkedAt,
+        message: message,
+        webState: webState,
+        helperState: helperState,
+        webMessage: webMessage,
+        helperMessage: helperMessage,
+      );
 }
 
 class QcAuthCredentials {

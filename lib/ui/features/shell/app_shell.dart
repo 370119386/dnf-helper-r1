@@ -29,8 +29,17 @@ class _AppShellState extends State<AppShell> {
         onGoToAccount: () => setState(() => _tabIndex = 2),
         onGoToSniffer: () => setState(() => _tabIndex = 1),
       ),
-      SnifferPage(controller: ctrl),
-      AccountPage(controller: ctrl),
+      if (_tabIndex == 1)
+        ListenableBuilder(
+          listenable: ctrl,
+          builder: (_, _) => SnifferPage(key: ValueKey(ctrl.activeAccountId), controller: ctrl),
+        )
+      else
+        const SizedBox.shrink(),
+      ListenableBuilder(
+        listenable: ctrl,
+        builder: (_, _) => AccountPage(key: ValueKey(ctrl.activeAccountId), controller: ctrl),
+      ),
     ];
 
     return LayoutBuilder(
