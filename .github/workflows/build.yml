@@ -214,6 +214,8 @@ jobs:
               find build/ohos ohos/build ohos/entry/build -maxdepth 5 2>/dev/null || true
               exit 1
             fi
+            (cd dist && zip -9 DNF-Helper-harmonyos-release.zip DNF-Helper-harmonyos-release.*)
+            rm -f dist/DNF-Helper-harmonyos-release.app dist/DNF-Helper-harmonyos-release.hap
           else
             flutter build hap --release
             HAP_FILE=$(find build/ohos/hap ohos/entry/build/default/outputs/default -name "*.hap" 2>/dev/null | head -n 1 || true)
@@ -222,6 +224,8 @@ jobs:
               exit 1
             fi
             cp "$HAP_FILE" dist/DNF-Helper-harmonyos-unsigned.hap
+            (cd dist && zip -9 DNF-Helper-harmonyos-unsigned.zip DNF-Helper-harmonyos-unsigned.hap)
+            rm -f dist/DNF-Helper-harmonyos-unsigned.hap
           fi
           ls -lh dist/
 
@@ -229,7 +233,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: DNF-Helper-HarmonyOS
-          path: dist/DNF-Helper-harmonyos-*
+          path: dist/DNF-Helper-harmonyos-*.zip
           if-no-files-found: error
 
   publish-release:
@@ -251,7 +255,7 @@ jobs:
             ASSETS=$(gh release view latest --repo "${{ github.repository }}" --json assets -q '.assets[].name')
             for asset in $ASSETS; do
               case "$asset" in
-                DNF-Helper-windows-x64.zip|DNF-Helper-android-release.apk|DNF-Helper-harmonyos-release.app|DNF-Helper-harmonyos-release.hap|DNF-Helper-harmonyos-unsigned.hap)
+                DNF-Helper-windows-x64.zip|DNF-Helper-android-release.apk|DNF-Helper-harmonyos-release.zip|DNF-Helper-harmonyos-unsigned.zip)
                   ;;
                 *)
                   echo "Deleting stale asset: $asset"
@@ -271,7 +275,7 @@ jobs:
             由 GitHub Actions 自动构建的最新 **Windows x64 + Android APK + HarmonyOS NEXT** 三端安装包：
             - **Windows**：解压 `DNF-Helper-windows-x64.zip` 后双击 `dnf_helper.exe` 运行
             - **Android / 鸿蒙 4.x**：直接安装 `DNF-Helper-android-release.apk`
-            - **纯血鸿蒙（HarmonyOS 5/6/7）**：`DNF-Helper-harmonyos-release.app` 可直接上传华为 AGC 邀请测试 / 发布
+            - **纯血鸿蒙（HarmonyOS 5/6/7）**：解压 `DNF-Helper-harmonyos-release.zip`，内含已签名的 `.app`（直接上传华为 AGC 邀请测试/发布）与 `.hap`
             - 触发提交：`${{ github.sha }}`
             - 触发分支：`${{ github.ref_name }}`
           files: release-assets/*
