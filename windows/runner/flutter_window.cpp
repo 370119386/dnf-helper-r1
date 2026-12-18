@@ -1,8 +1,33 @@
 #include "flutter_window.h"
 
+#include <shellapi.h>
+
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "resource.h"
+
+namespace {
+
+constexpr UINT kTrayMessage = WM_APP + 0x31;
+constexpr UINT kTrayIconId = 1;
+constexpr UINT kShowWindowCommand = 40001;
+constexpr UINT kQuitCommand = 40002;
+
+NOTIFYICONDATAW TrayIconData(HWND window) {
+  NOTIFYICONDATAW data{};
+  data.cbSize = sizeof(data);
+  data.hWnd = window;
+  data.uID = kTrayIconId;
+  return data;
+}
+
+void RestoreWindow(HWND window) {
+  ShowWindow(window, IsIconic(window) ? SW_RESTORE : SW_SHOW);
+  SetForegroundWindow(window);
+}
+
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -26,6 +51,8 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  taskbar_created_message_ = RegisterWindowMessageW(L"TaskbarCreated");
+  AddTrayIcon(GetHandle());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -37,6 +64,65 @@ bool FlutterWindow::OnCreate() {
   flutter_controller_->ForceRedraw();
 
   return true;
+}
+
+bool FlutterWindow::AddTrayIcon(HWND window) {
+  if (has_tray_icon_) {
+    return true;
+  }
+
+  auto data = TrayIconData(window);
+  data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+  data.uCallbackMessage = kTrayMessage;
+  data.hIcon =
+      LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+  GetWindowTextW(window, data.szTip, ARRAYSIZE(data.szTip));
+  if (!data.hIcon || !Shell_NotifyIconW(NIM_ADD, &data)) {
+    return false;
+  }
+
+  has_tray_icon_ = true;
+  data.uVersion = NOTIFYICON_VERSION_4;
+  if (!Shell_NotifyIconW(NIM_SETVERSION, &data)) {
+    RemoveTrayIcon(window);
+  }
+  return has_tray_icon_;
+}
+
+void FlutterWindow::RemoveTrayIcon(HWND window) {
+  if (has_tray_icon_) {
+    auto data = TrayIconData(window);
+    Shell_NotifyIconW(NIM_DELETE, &data);
+    has_tray_icon_ = false;
+  }
+}
+
+void FlutterWindow::ShowTrayMenu(HWND window) {
+  HMENU menu = CreatePopupMenu();
+  if (!menu) {
+    return;
+  }
+  AppendMenuW(menu, MF_STRING, kShowWindowCommand, L"\u6253\u5f00");
+  AppendMenuW(menu, MF_STRING, kQuitCommand, L"\u9000\u51fa");
+  SetMenuDefaultItem(menu, kShowWindowCommand, FALSE);
+
+  NOTIFYICONIDENTIFIER icon{};
+  icon.cbSize = sizeof(icon);
+  icon.hWnd = window;
+  icon.uID = kTrayIconId;
+  RECT bounds{};
+  POINT anchor{};
+  if (SUCCEEDED(Shell_NotifyIconGetRect(&icon, &bounds))) {
+    anchor = {bounds.left, bounds.top};
+  } else {
+    GetCursorPos(&anchor);
+  }
+
+  SetForegroundWindow(window);
+  TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, anchor.x, anchor.y,
+                 0, window, nullptr);
+  PostMessageW(window, WM_NULL, 0, 0);
+  DestroyMenu(menu);
 }
 
 void FlutterWindow::OnDestroy() {
@@ -51,6 +137,47 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (taskbar_created_message_ != 0 && message == taskbar_created_message_) {
+    RemoveTrayIcon(hwnd);
+    if (!AddTrayIcon(hwnd) && !IsWindowVisible(hwnd)) {
+      RestoreWindow(hwnd);
+    }
+    return 0;
+  }
+
+  if (message == WM_CLOSE && AddTrayIcon(hwnd)) {
+    ShowWindow(hwnd, SW_HIDE);
+    return 0;
+  }
+
+  if (message == kTrayMessage && HIWORD(lparam) == kTrayIconId) {
+    switch (LOWORD(lparam)) {
+      case WM_CONTEXTMENU:
+        ShowTrayMenu(hwnd);
+        break;
+      case WM_LBUTTONDBLCLK:
+      case NIN_KEYSELECT:
+        RestoreWindow(hwnd);
+        break;
+    }
+    return 0;
+  }
+
+  if (message == WM_COMMAND) {
+    if (wparam == kShowWindowCommand) {
+      RestoreWindow(hwnd);
+      return 0;
+    }
+    if (wparam == kQuitCommand) {
+      DestroyWindow(hwnd);
+      return 0;
+    }
+  }
+
+  if (message == WM_DESTROY) {
+    RemoveTrayIcon(hwnd);
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -63,7 +190,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      if (flutter_controller_) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
   }
 

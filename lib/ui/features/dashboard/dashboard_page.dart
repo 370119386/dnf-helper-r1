@@ -7,6 +7,7 @@ import '../../../domain/models/run_models.dart';
 import '../../app_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../auth/qq_login_webview_page.dart';
+import '../account/account_picker.dart';
 import 'activity_editor_sheet.dart';
 
 class DashboardPage extends StatefulWidget {
@@ -294,10 +295,7 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
-  _TileRunState _resolveTileState(
-    ActivityConfig activity,
-    AppController ctrl,
-  ) {
+  _TileRunState _resolveTileState(ActivityConfig activity, AppController ctrl) {
     if (ctrl.isRunning && ctrl.currentActivityName == activity.name) {
       return const _TileRunState(
         kind: _TileStatusKind.running,
@@ -311,15 +309,18 @@ class _DashboardPageState extends State<DashboardPage> {
           .where((r) => r.activityId == activity.id)
           .toList();
       if (results.isNotEmpty) {
-        final successCount =
-            results.where((r) => r.outcome == StepOutcome.success).length;
+        final successCount = results
+            .where((r) => r.outcome == StepOutcome.success)
+            .length;
         final claimedCount = results
             .where((r) => r.outcome == StepOutcome.alreadyClaimed)
             .length;
-        final authExp =
-            results.any((r) => r.outcome == StepOutcome.authExpired);
-        final errCount =
-            results.where((r) => r.outcome == StepOutcome.error).length;
+        final authExp = results.any(
+          (r) => r.outcome == StepOutcome.authExpired,
+        );
+        final errCount = results
+            .where((r) => r.outcome == StepOutcome.error)
+            .length;
         final rewards = results.expand((r) => r.rewards).toList();
 
         if (authExp) {
@@ -331,7 +332,8 @@ class _DashboardPageState extends State<DashboardPage> {
         if (rewards.isNotEmpty) {
           return _TileRunState(
             kind: _TileStatusKind.done,
-            subtitle: '已获 ${rewards.first}${rewards.length > 1 ? ' 等${rewards.length}项' : ''}',
+            subtitle:
+                '已获 ${rewards.first}${rewards.length > 1 ? ' 等${rewards.length}项' : ''}',
           );
         }
         if (successCount > 0) {
@@ -396,14 +398,10 @@ class _DashboardPageState extends State<DashboardPage> {
         final auth = ctrl.auth;
         final loggedIn = auth?.loggedIn == true;
         final hasHelper = auth?.hasHelperAuth == true;
-        final accountTitle = loggedIn
-            ? ((auth?.account.roleName.isNotEmpty == true)
-                ? auth!.account.roleName
-                : (auth?.account.nickname ?? 'QQ ${auth?.account.uin ?? ''}'))
-            : '未登录 QQ';
-        final areaLabel = auth?.account.areaName.isNotEmpty == true
-            ? auth!.account.areaName
-            : (loggedIn ? '待选角色' : '点击扫码绑定');
+        final account = ctrl.currentAccount;
+        final areaLabel = account.roleDescription.isNotEmpty
+            ? account.roleDescription
+            : (loggedIn ? '待选角色' : '未绑定角色');
         final rewardCount = ctrl.latestSummary?.rewards.length ?? 0;
 
         return LayoutBuilder(
@@ -411,9 +409,7 @@ class _DashboardPageState extends State<DashboardPage> {
             final width = constraints.maxWidth;
             final isCompact = width < 600;
             final padH = isCompact ? 16.0 : 28.0;
-            final crossAxisCount = width >= 1120
-                ? 4
-                : (width >= 660 ? 3 : 2);
+            final crossAxisCount = width >= 1120 ? 4 : (width >= 660 ? 3 : 2);
             final tileHeight = isCompact ? 124.0 : 126.0;
 
             return Stack(
@@ -421,7 +417,12 @@ class _DashboardPageState extends State<DashboardPage> {
                 CustomScrollView(
                   slivers: [
                     SliverPadding(
-                      padding: EdgeInsets.fromLTRB(padH, isCompact ? 12 : 22, padH, 0),
+                      padding: EdgeInsets.fromLTRB(
+                        padH,
+                        isCompact ? 12 : 22,
+                        padH,
+                        0,
+                      ),
                       sliver: SliverToBoxAdapter(
                         child: Center(
                           child: ConstrainedBox(
@@ -431,17 +432,22 @@ class _DashboardPageState extends State<DashboardPage> {
                               children: [
                                 // 1. Top "我的账号 ▾" Header (Mi Home / Huawei AI Life style)
                                 _HomeTopHeader(
-                                  accountTitle: accountTitle,
+                                  account: account,
                                   areaLabel: areaLabel,
                                   enabledCount: enabledCount,
                                   rewardCount: rewardCount,
                                   loggedIn: loggedIn,
                                   isCompact: isCompact,
                                   isRunning: ctrl.isRunning,
-                                  hasReport: ctrl.latestSummary != null ||
+                                  hasReport:
+                                      ctrl.latestSummary != null ||
                                       ctrl.logs.isNotEmpty,
                                   themeMode: ctrl.settings.themeMode,
-                                  onTapAccount: widget.onGoToAccount,
+                                  onTapAccount: () => showAccountSwitcher(
+                                    context,
+                                    ctrl,
+                                    onManage: widget.onGoToAccount,
+                                  ),
                                   onTapReport: _openReportSheet,
                                   onTapAdd: _openAddMenu,
                                   onToggleTheme: ctrl.toggleThemeMode,
@@ -462,8 +468,10 @@ class _DashboardPageState extends State<DashboardPage> {
                                     const Spacer(),
                                     Text(
                                       ctrl.isRunning
-                                          ? '正在执行：${ctrl.currentActivityName}'
-                                          : '点击即刻执行',
+                                          ? '正在执行 ${ctrl.currentActivityName}'
+                                          : (ctrl.runningAccountName == null
+                                                ? ''
+                                                : '${ctrl.runningAccountName} 正在领取'),
                                       style: TextStyle(
                                         fontSize: 13,
                                         color: ctrl.isRunning
@@ -497,8 +505,9 @@ class _DashboardPageState extends State<DashboardPage> {
                                           children: categories.map((cat) {
                                             final selected =
                                                 cat == _selectedCategory;
-                                            final label =
-                                                cat == '全部' ? '全部活动' : cat;
+                                            final label = cat == '全部'
+                                                ? '全部活动'
+                                                : cat;
                                             return Padding(
                                               padding: const EdgeInsets.only(
                                                 right: 8,
@@ -509,8 +518,7 @@ class _DashboardPageState extends State<DashboardPage> {
                                                     : label,
                                                 selected: selected,
                                                 onTap: () => setState(
-                                                  () =>
-                                                      _selectedCategory = cat,
+                                                  () => _selectedCategory = cat,
                                                 ),
                                               ),
                                             );
@@ -606,34 +614,37 @@ class _DashboardPageState extends State<DashboardPage> {
                         sliver: SliverToBoxAdapter(
                           child: Center(
                             child: ConstrainedBox(
-                              constraints:
-                                  const BoxConstraints(maxWidth: 1180),
+                              constraints: const BoxConstraints(maxWidth: 1180),
                               child: GridView.builder(
                                 shrinkWrap: true,
                                 physics: const NeverScrollableScrollPhysics(),
                                 itemCount: filtered.length,
                                 gridDelegate:
                                     SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: crossAxisCount,
-                                  mainAxisSpacing: isCompact ? 11 : 14,
-                                  crossAxisSpacing: isCompact ? 11 : 14,
-                                  mainAxisExtent: tileHeight,
-                                ),
+                                      crossAxisCount: crossAxisCount,
+                                      mainAxisSpacing: isCompact ? 11 : 14,
+                                      crossAxisSpacing: isCompact ? 11 : 14,
+                                      mainAxisExtent: tileHeight,
+                                    ),
                                 itemBuilder: (_, idx) {
                                   final activity = filtered[idx];
-                                  final tileState =
-                                      _resolveTileState(activity, ctrl);
+                                  final tileState = _resolveTileState(
+                                    activity,
+                                    ctrl,
+                                  );
                                   return _ActivityTile(
                                     activity: activity,
                                     tileState: tileState,
                                     isCompact: isCompact,
-                                    anyRunning: ctrl.isRunning,
+                                    anyRunning:
+                                        ctrl.runInProgress || ctrl.accountBusy,
                                     onTapCard: () =>
                                         _openActivityDetail(activity),
                                     onTapAction: () {
                                       if (!activity.enabled) {
                                         ctrl.toggleActivity(activity.id, true);
-                                      } else if (!ctrl.isRunning) {
+                                      } else if (!ctrl.runInProgress &&
+                                          !ctrl.accountBusy) {
                                         ctrl.runSingle(activity.id);
                                       }
                                     },
@@ -675,7 +686,7 @@ class _DashboardPageState extends State<DashboardPage> {
 
 class _HomeTopHeader extends StatelessWidget {
   const _HomeTopHeader({
-    required this.accountTitle,
+    required this.account,
     required this.areaLabel,
     required this.enabledCount,
     required this.rewardCount,
@@ -690,7 +701,7 @@ class _HomeTopHeader extends StatelessWidget {
     required this.onToggleTheme,
   });
 
-  final String accountTitle;
+  final AccountProfile account;
   final String areaLabel;
   final int enabledCount;
   final int rewardCount;
@@ -732,9 +743,14 @@ class _HomeTopHeader extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      AccountAvatar(
+                        account: account,
+                        size: isCompact ? 30 : 34,
+                      ),
+                      const SizedBox(width: 8),
                       Flexible(
                         child: Text(
-                          accountTitle,
+                          account.displayName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -937,7 +953,7 @@ class _CircleIconPill extends StatelessWidget {
   }
 }
 
-/// 2 张宽敞场景卡片：一键全部领取 + QQ 一码双登（无多余编年重复卡，绝不截断）
+/// 当前账号的领奖和登录入口。
 class _ScenarioCardsRow extends StatelessWidget {
   const _ScenarioCardsRow({
     required this.controller,
@@ -965,6 +981,10 @@ class _ScenarioCardsRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final running = controller.isRunning;
+    final canRun =
+        !controller.runInProgress &&
+        !controller.accountBusy &&
+        enabledCount > 0;
     final progress = controller.totalSteps > 0
         ? (controller.completedSteps / controller.totalSteps).clamp(0.0, 1.0)
         : null;
@@ -991,7 +1011,7 @@ class _ScenarioCardsRow extends StatelessWidget {
         horizontal: isCompact ? 16 : 20,
         vertical: isCompact ? 15 : 18,
       ),
-      onTap: running ? onStop : (enabledCount > 0 ? onRunAll : null),
+      onTap: running ? onStop : (canRun ? onRunAll : null),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1026,7 +1046,7 @@ class _ScenarioCardsRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      running ? '领取执行中' : '一键全部领取',
+                      running ? '领取执行中' : '领取当前账号',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -1040,7 +1060,7 @@ class _ScenarioCardsRow extends StatelessWidget {
                     Text(
                       running
                           ? '${controller.completedSteps}/${controller.totalSteps} · ${controller.currentActivityName}'
-                          : '含编年 4.0 · 共 $enabledCount 项活动 ($totalStepCount 步)',
+                          : '${controller.currentAccount.roleName.isEmpty ? controller.currentAccount.displayName : controller.currentAccount.roleName} · $enabledCount 项活动',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1065,7 +1085,7 @@ class _ScenarioCardsRow extends StatelessWidget {
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
-                  running ? '停止' : '开始',
+                  running ? '停止' : (canRun ? '开始' : '待执行'),
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w500,
@@ -1096,25 +1116,23 @@ class _ScenarioCardsRow extends StatelessWidget {
     final anyExpired = authSnap?.hasAnyExpired == true;
     final webState = authSnap?.webState ?? ChannelAuthState.none;
     final helperState = authSnap?.helperState ?? ChannelAuthState.none;
-    final authAccent = authReady
-        ? c.success
-        : (anyExpired ? c.danger : c.warn);
+    final authAccent = authReady ? c.success : (anyExpired ? c.danger : c.warn);
     final authSoft = authReady
         ? c.successSoft
         : (anyExpired ? c.dangerSoft : c.warnSoft);
 
     Color chanColor(ChannelAuthState st) => switch (st) {
-          ChannelAuthState.valid => c.success,
-          ChannelAuthState.expired => c.danger,
-          ChannelAuthState.unknown => c.warn,
-          ChannelAuthState.none => c.textMuted,
-        };
+      ChannelAuthState.valid => c.success,
+      ChannelAuthState.expired => c.danger,
+      ChannelAuthState.unknown => c.warn,
+      ChannelAuthState.none => c.textMuted,
+    };
     String chanLabel(String name, ChannelAuthState st) => switch (st) {
-          ChannelAuthState.valid => '$name 在线',
-          ChannelAuthState.expired => '$name 过期',
-          ChannelAuthState.unknown => '$name 待检',
-          ChannelAuthState.none => '$name 未登',
-        };
+      ChannelAuthState.valid => '$name 在线',
+      ChannelAuthState.expired => '$name 过期',
+      ChannelAuthState.unknown => '$name 待检',
+      ChannelAuthState.none => '$name 未登',
+    };
 
     final authCard = SoftCard(
       radius: 20,
@@ -1137,8 +1155,8 @@ class _ScenarioCardsRow extends StatelessWidget {
               authReady
                   ? Icons.verified_user_rounded
                   : (anyExpired
-                      ? Icons.warning_amber_rounded
-                      : Icons.qr_code_scanner_rounded),
+                        ? Icons.warning_amber_rounded
+                        : Icons.qr_code_scanner_rounded),
               color: authAccent,
               size: 21,
             ),
@@ -1240,11 +1258,7 @@ class _ScenarioCardsRow extends StatelessWidget {
     if (isCompact) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          primaryCard,
-          const SizedBox(height: 10),
-          authCard,
-        ],
+        children: [primaryCard, const SizedBox(height: 10), authCard],
       );
     }
 
@@ -1267,7 +1281,8 @@ class _TileRunState {
 }
 
 IconData _channelIconFor(ActivityConfig a) {
-  final isChronicle = a.steps.any((s) => s.kind == StepKind.chronicle) ||
+  final isChronicle =
+      a.steps.any((s) => s.kind == StepKind.chronicle) ||
       a.category.contains('助手') ||
       a.name.contains('编年');
   if (isChronicle) return Icons.auto_stories_rounded;
@@ -1286,7 +1301,9 @@ IconData _channelIconFor(ActivityConfig a) {
   return Icons.auto_awesome_rounded;
 }
 
-({String title, String? badge, bool isExpiring}) _splitActivityTitle(String raw) {
+({String title, String? badge, bool isExpiring}) _splitActivityTitle(
+  String raw,
+) {
   final m = RegExp(r'^(.*?)\s*[（(]([^（）()]+)[）)]\s*$').firstMatch(raw.trim());
   if (m == null) {
     return (title: raw.trim(), badge: null, isExpiring: false);
@@ -1296,7 +1313,8 @@ IconData _channelIconFor(ActivityConfig a) {
   if (cleanTitle.isEmpty || rawBadge.length > 10) {
     return (title: raw.trim(), badge: null, isExpiring: false);
   }
-  final expiring = rawBadge.contains('止') || RegExp(r'\d+\.\d+').hasMatch(rawBadge);
+  final expiring =
+      rawBadge.contains('止') || RegExp(r'\d+\.\d+').hasMatch(rawBadge);
   final displayBadge = rawBadge.replaceFirstMapped(
     RegExp(r'(\d+\.\d+)\s*止'),
     (g) => '${g.group(1)} 止',
@@ -1372,7 +1390,8 @@ class _CategoryFilterPillState extends State<_CategoryFilterPill> {
   AppColors c,
   bool isDark,
 ) {
-  final isChronicle = a.steps.any((s) => s.kind == StepKind.chronicle) ||
+  final isChronicle =
+      a.steps.any((s) => s.kind == StepKind.chronicle) ||
       a.category.contains('助手') ||
       a.name.contains('编年');
   if (isChronicle) {
@@ -1434,7 +1453,8 @@ class _ActivityTileState extends State<_ActivityTile> {
     final iconPalette = _softTechIconColors(activity, c, isDark);
     final iconBg = disabled ? c.surfaceElevated : iconPalette.bg;
     final iconFg = disabled ? c.textMuted : iconPalette.fg;
-    final isChronicleBadge = parsed.badge != null &&
+    final isChronicleBadge =
+        parsed.badge != null &&
         (parsed.badge!.contains('任务') || parsed.badge!.contains('奖励'));
 
     final Color btnBg;
@@ -1453,7 +1473,11 @@ class _ActivityTileState extends State<_ActivityTile> {
       case _TileStatusKind.done:
         btnBg = c.accent;
         btnFg = Colors.white;
-        btnChild = const Icon(Icons.check_rounded, size: 18, color: Colors.white);
+        btnChild = const Icon(
+          Icons.check_rounded,
+          size: 18,
+          color: Colors.white,
+        );
       case _TileStatusKind.claimed:
         btnBg = c.successSoft;
         btnFg = c.success;
@@ -1465,7 +1489,11 @@ class _ActivityTileState extends State<_ActivityTile> {
       case _TileStatusKind.disabled:
         btnBg = c.surfaceElevated;
         btnFg = c.textMuted;
-        btnChild = Icon(Icons.power_settings_new_rounded, size: 17, color: btnFg);
+        btnChild = Icon(
+          Icons.power_settings_new_rounded,
+          size: 17,
+          color: btnFg,
+        );
       case _TileStatusKind.idle:
         btnBg = _hovered ? c.accent : c.surfaceElevated;
         btnFg = _hovered ? Colors.white : c.textSecondary;
@@ -1511,11 +1539,7 @@ class _ActivityTileState extends State<_ActivityTile> {
                               borderRadius: BorderRadius.circular(12),
                             ),
                             alignment: Alignment.center,
-                            child: Icon(
-                              iconData,
-                              size: 19,
-                              color: iconFg,
-                            ),
+                            child: Icon(iconData, size: 19, color: iconFg),
                           ),
                           if (parsed.badge != null && !isCompact) ...[
                             const SizedBox(width: 8),
@@ -1528,8 +1552,8 @@ class _ActivityTileState extends State<_ActivityTile> {
                                 color: parsed.isExpiring
                                     ? c.warnSoft
                                     : (isChronicleBadge
-                                        ? c.accentSoft
-                                        : c.surfaceElevated),
+                                          ? c.accentSoft
+                                          : c.surfaceElevated),
                                 borderRadius: BorderRadius.circular(999),
                               ),
                               child: Text(
@@ -1540,8 +1564,8 @@ class _ActivityTileState extends State<_ActivityTile> {
                                   color: parsed.isExpiring
                                       ? c.warn
                                       : (isChronicleBadge
-                                          ? c.accent
-                                          : c.textSecondary),
+                                            ? c.accent
+                                            : c.textSecondary),
                                   height: 1.25,
                                   fontFeatures: const [
                                     FontFeature.tabularFigures(),
@@ -1631,10 +1655,7 @@ class _ActivityTileState extends State<_ActivityTile> {
                   tileState.kind == _TileStatusKind.done ||
                   tileState.kind == _TileStatusKind.claimed ||
                   tileState.kind == _TileStatusKind.warn)
-                Container(
-                  height: 3,
-                  color: subColor.withValues(alpha: 0.72),
-                ),
+                Container(height: 3, color: subColor.withValues(alpha: 0.72)),
             ],
           ),
         ),
@@ -1850,7 +1871,7 @@ class _ActivityDetailSheet extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '参与「一键全部领取」',
+                                '参与「领取当前账号」',
                                 style: TextStyle(
                                   fontSize: 13.5,
                                   fontWeight: FontWeight.w600,
@@ -1867,10 +1888,7 @@ class _ActivityDetailSheet extends StatelessWidget {
                             ],
                           ),
                         ),
-                        Switch(
-                          value: activity.enabled,
-                          onChanged: onToggle,
-                        ),
+                        Switch(value: activity.enabled, onChanged: onToggle),
                       ],
                     ),
                   ),
@@ -1891,7 +1909,8 @@ class _ActivityDetailSheet extends StatelessWidget {
                       final color = switch (r.outcome) {
                         StepOutcome.success => c.success,
                         StepOutcome.alreadyClaimed => c.textMuted,
-                        StepOutcome.authExpired || StepOutcome.error => c.danger,
+                        StepOutcome.authExpired ||
+                        StepOutcome.error => c.danger,
                         _ => c.warn,
                       };
                       return Container(
@@ -1997,7 +2016,10 @@ class _ActivityDetailSheet extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   FilledButton.icon(
-                    onPressed: controller.isRunning ? null : onRunSingle,
+                    onPressed:
+                        controller.runInProgress || controller.accountBusy
+                        ? null
+                        : onRunSingle,
                     icon: const Icon(Icons.play_arrow_rounded, size: 19),
                     label: const Text('立即单独执行此活动'),
                   ),
@@ -2019,7 +2041,10 @@ class _ActivityDetailSheet extends StatelessWidget {
                               Uri.parse(activity.url),
                               mode: LaunchMode.externalApplication,
                             ),
-                            icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                            icon: const Icon(
+                              Icons.open_in_new_rounded,
+                              size: 15,
+                            ),
                             label: const Text('官网'),
                           ),
                         ),
@@ -2032,7 +2057,10 @@ class _ActivityDetailSheet extends StatelessWidget {
                           foregroundColor: c.danger,
                           side: BorderSide(color: c.dangerSoft),
                         ),
-                        icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          size: 18,
+                        ),
                       ),
                     ],
                   ),
@@ -2261,9 +2289,7 @@ class _ReportSheetContent extends StatelessWidget {
                             ),
                             const SizedBox(height: 12),
                             Text(
-                              controller.logs.isEmpty
-                                  ? '本次尚未执行领奖'
-                                  : '该筛选下暂无记录',
+                              controller.logs.isEmpty ? '本次尚未执行领奖' : '该筛选下暂无记录',
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
@@ -2282,12 +2308,16 @@ class _ReportSheetContent extends StatelessWidget {
                             if (controller.logs.isEmpty) ...[
                               const SizedBox(height: 16),
                               FilledButton.icon(
-                                onPressed: onRunAll,
+                                onPressed:
+                                    controller.runInProgress ||
+                                        controller.accountBusy
+                                    ? null
+                                    : onRunAll,
                                 icon: const Icon(
                                   Icons.play_arrow_rounded,
                                   size: 18,
                                 ),
-                                label: const Text('立即一键全部领取'),
+                                label: const Text('领取当前账号'),
                               ),
                             ],
                           ],
@@ -2413,10 +2443,7 @@ class _KpiBox extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(fontSize: 11.5, color: c.textMuted),
-            ),
+            Text(label, style: TextStyle(fontSize: 11.5, color: c.textMuted)),
           ],
         ),
       ),

@@ -194,6 +194,7 @@ class AppSettings {
     this.maxDelayMs = 1600,
     this.defaultMaxRetries = 2,
     this.stopOnAuthExpired = true,
+    this.dailyClaimEnabled = false,
     this.themeMode = 'light',
     this.cloudServerUrl = 'https://sun.timeeternal.cn/dnf',
     this.cloudApiKey = '',
@@ -205,6 +206,7 @@ class AppSettings {
   final int maxDelayMs;
   final int defaultMaxRetries;
   final bool stopOnAuthExpired;
+  final bool dailyClaimEnabled;
   final String themeMode; // 'dark' | 'light' | 'system'
   final String cloudServerUrl;
   final String cloudApiKey;
@@ -216,6 +218,7 @@ class AppSettings {
     int? maxDelayMs,
     int? defaultMaxRetries,
     bool? stopOnAuthExpired,
+    bool? dailyClaimEnabled,
     String? themeMode,
     String? cloudServerUrl,
     String? cloudApiKey,
@@ -227,6 +230,7 @@ class AppSettings {
       maxDelayMs: maxDelayMs ?? this.maxDelayMs,
       defaultMaxRetries: defaultMaxRetries ?? this.defaultMaxRetries,
       stopOnAuthExpired: stopOnAuthExpired ?? this.stopOnAuthExpired,
+      dailyClaimEnabled: dailyClaimEnabled ?? this.dailyClaimEnabled,
       themeMode: themeMode ?? this.themeMode,
       cloudServerUrl: cloudServerUrl ?? this.cloudServerUrl,
       cloudApiKey: cloudApiKey ?? this.cloudApiKey,
@@ -240,6 +244,7 @@ class AppSettings {
         'maxDelayMs': maxDelayMs,
         'defaultMaxRetries': defaultMaxRetries,
         'stopOnAuthExpired': stopOnAuthExpired,
+        'dailyClaimEnabled': dailyClaimEnabled,
         'themeMode': themeMode,
         'cloudServerUrl': cloudServerUrl,
         'cloudApiKey': cloudApiKey,
@@ -258,6 +263,7 @@ class AppSettings {
             ? (json['defaultMaxRetries'] as num).toInt()
             : 2,
         stopOnAuthExpired: json['stopOnAuthExpired'] != false,
+        dailyClaimEnabled: json['dailyClaimEnabled'] == true,
         themeMode: (json['themeMode'] ?? 'light').toString(),
         cloudServerUrl: (json['cloudServerUrl'] ?? 'https://sun.timeeternal.cn/dnf')
             .toString()
@@ -271,23 +277,87 @@ class AppSettings {
 class PersistedData {
   const PersistedData({
     required this.version,
-    required this.account,
+    required this.activeAccountId,
+    required this.legacyCookieAccountId,
+    required this.accounts,
     required this.settings,
     required this.activities,
-    required this.history,
   });
 
   final int version;
-  final AccountProfile account;
+  final String activeAccountId;
+  final String? legacyCookieAccountId;
+  final Map<String, SavedAccount> accounts;
   final AppSettings settings;
   final List<ActivityConfig> activities;
-  final List<RunSummary> history;
+
+  PersistedData copyWith({
+    String? activeAccountId,
+    Map<String, SavedAccount>? accounts,
+    AppSettings? settings,
+    List<ActivityConfig>? activities,
+  }) =>
+      PersistedData(
+        version: version,
+        activeAccountId: activeAccountId ?? this.activeAccountId,
+        legacyCookieAccountId: legacyCookieAccountId,
+        accounts: accounts ?? this.accounts,
+        settings: settings ?? this.settings,
+        activities: activities ?? this.activities,
+      );
 
   Map<String, dynamic> toJson() => {
         'version': version,
-        'account': account.toJson(),
+        'activeAccountId': activeAccountId,
+        'legacyCookieAccountId': legacyCookieAccountId,
+        'accounts': accounts.values.map((a) => a.toJson()).toList(),
         'settings': settings.toJson(),
         'activities': activities.map((a) => a.toJson()).toList(),
+      };
+}
+
+class SavedAccount {
+  const SavedAccount({
+    required this.profile,
+    this.history = const [],
+    this.cloud = const AppSettings(),
+    this.lastDailyClaimDate,
+  });
+
+  final AccountProfile profile;
+  final List<RunSummary> history;
+  final AppSettings cloud;
+  final String? lastDailyClaimDate;
+
+  AppSettings applyCloudSettings(AppSettings settings) => settings.copyWith(
+        cloudServerUrl: cloud.cloudServerUrl,
+        cloudApiKey: cloud.cloudApiKey,
+        cloudIyuuToken: cloud.cloudIyuuToken,
+        cloudHosted: cloud.cloudHosted,
+      );
+
+  SavedAccount copyWith({
+    AccountProfile? profile,
+    List<RunSummary>? history,
+    AppSettings? cloud,
+    String? lastDailyClaimDate,
+  }) =>
+      SavedAccount(
+        profile: profile ?? this.profile,
+        history: history ?? this.history,
+        cloud: cloud ?? this.cloud,
+        lastDailyClaimDate: lastDailyClaimDate ?? this.lastDailyClaimDate,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'profile': profile.toJson(),
         'history': history.map((h) => h.toJson()).toList(),
+        if (lastDailyClaimDate != null) 'lastDailyClaimDate': lastDailyClaimDate,
+        'cloud': {
+          'cloudServerUrl': cloud.cloudServerUrl,
+          'cloudApiKey': cloud.cloudApiKey,
+          'cloudIyuuToken': cloud.cloudIyuuToken,
+          'cloudHosted': cloud.cloudHosted,
+        },
       };
 }

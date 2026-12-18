@@ -1,0 +1,36 @@
+# 客户端、账号与区服
+
+Windows、Android 和 HarmonyOS 客户端从 [`lib/main.dart`](../lib/main.dart) 进入 `DnfHelperApp`。根组件持有一个 [`AppController`](../lib/ui/app_controller.dart)，通过 `ListenableBuilder` 响应主题和初始化状态，再显示 [`AppShell`](../lib/ui/features/shell/app_shell.dart)。`AppShell` 根据窗口宽度选择侧栏或底部导航。同一个控制器供首页、活动采集器和「我的」页使用。
+
+## 启动与页面
+
+1. `AppController.init()` 获取 `getApplicationSupportDirectory()`，读入 `ConfigStore` 的账号列表，加载上次选中的账号及其 Cookie，再构造该账号的 HTTP、登录和区服服务。
+2. 控制器加载活动、设置和历史并通知 UI。配置了云端地址时会后台刷新规则，随后刷新登录状态并加载区服。
+3. 首页和战报在 [`dashboard_page.dart`](../lib/ui/features/dashboard/dashboard_page.dart)，活动编辑在 [`activity_editor_sheet.dart`](../lib/ui/features/dashboard/activity_editor_sheet.dart)，主题组件在 [`app_theme.dart`](../lib/ui/core/theme/app_theme.dart)。
+
+## 登录、区服和角色
+
+| 职责 | 入口 |
+| --- | --- |
+| 发起登录、显示官网与助手状态、保存大区和角色 | [`AccountPage`](../lib/ui/features/account/account_page.dart) |
+| 平台 WebView 登录页面和回调 | [`QqLoginWebViewPage`](../lib/ui/features/auth/qq_login_webview_page.dart) |
+| WebView 环境与 Cookie 同步 | [`webview_cookie_sync.dart`](../lib/ui/core/webview_cookie_sync.dart) |
+| 登录结果换取、账号状态汇总、退出 | [`AuthService`](../lib/data/services/auth_service.dart) |
+| 区服元数据、单区查询、全服找角色 | [`DnfGameDataService`](../lib/data/services/server_role_service.dart) |
+| 账号与角色序列化 | [`account_models.dart`](../lib/domain/models/account_models.dart) |
+
+`AuthSnapshot` 向 UI 提供官网/心悦与助手两个通道的在线验证状态。助手登录态过期时可使用已有 QQ 授权静默续期，续期及状态检查均绑定原账号的会话。区服列表在初始化时加载，查询角色和全服扫描由控制器检查官网登录状态。保存的默认大区和角色进入 `AccountProfile`，本地执行和云端账号同步都使用该模型。修改登录或角色字段时，检查旧 JSON 的读入、账号状态展示与云端同步载荷。
+
+首页通过账号下拉入口切换或新增账号。「我的」在宽屏布局显示账号列表与详情，小屏从底部弹出账号列表。新增和重新登录先在独立 WebView 会话中收集登录态，通过身份校验后再保存。Windows 为每个网页会话创建临时 WebView2 环境，使用共享 WebView 存储的移动端在新会话开始前清理应用内 WebView Cookie 和存储。同一 QQ 再次添加会更新原有记录。切换账号后，已开始的任务继续使用发起时的 Cookie、角色及执行设置，战报也记入原账号。
+
+## 本地数据
+
+应用数据以 `getApplicationSupportDirectory()` 的返回值为准。控制器的 `dataPath` 指向配置文件。当前 Windows runner 的公司名和产品名对应 `%APPDATA%\com.timeeternal\dnf_helper`，使用同一组 Windows 应用元数据的调试版与发布版会共用这个目录。
+
+| 文件 | 内容与所有者 |
+| --- | --- |
+| `dnf-helper-data.json` | `ConfigStore` 保存当前账号 ID、账号列表、全局活动与主题设置。角色、云端配置和最近 30 次执行摘要归各自账号。版本 4 的账号、设置及历史会迁入第一个账号。 |
+| `cookies.json`、`accounts/<账号 ID>/cookies.json` | 原有账号继续使用原 Cookie 文件。新账号各自使用独立 Cookie 文件。 |
+| `logs/`、`accounts/<账号 ID>/logs/` | `FileLogger` 按账号保存应用日志和最近一次领取日志。 |
+
+配置和日志可能含个人信息，文档和测试样本应使用构造的账号及凭据。与活动 JSON 及本地历史有关的改动见[活动规则与执行](activities.md)。

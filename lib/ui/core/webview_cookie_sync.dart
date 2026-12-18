@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../../data/services/cookie_jar_store.dart';
 
@@ -22,27 +21,70 @@ const List<String> kTencentCookieSyncUrls = [
   'https://dzhu.qq.com/',
 ];
 
-WebViewEnvironment? _sharedWebViewEnv;
-Future<WebViewEnvironment?>? _sharedWebViewEnvFuture;
+class AccountWebView {
+  AccountWebView._(this.environment, this._directory);
 
-/// Returns a persistent writable WebView2 environment on Windows (null on other platforms).
-Future<WebViewEnvironment?> getSharedWebViewEnvironment() {
-  if (!Platform.isWindows) return Future.value(null);
-  if (_sharedWebViewEnv != null) return Future.value(_sharedWebViewEnv);
-  return _sharedWebViewEnvFuture ??= () async {
-    try {
-      final supportDir = await getApplicationSupportDirectory();
-      final userDataDir =
-          '${supportDir.path}${Platform.pathSeparator}webview2_data';
-      final env = await WebViewEnvironment.create(
-        settings: WebViewEnvironmentSettings(userDataFolder: userDataDir),
-      );
-      _sharedWebViewEnv = env;
-      return env;
-    } catch (_) {
-      return null;
+  static bool _sharedWebViewInUse = false;
+  static bool get _usesSharedWebView =>
+      Platform.isAndroid || Platform.operatingSystem == 'ohos';
+  final WebViewEnvironment? environment;
+  final Directory? _directory;
+  bool _closed = false;
+
+  static Future<AccountWebView> open({
+    CookieJarStore? seed,
+    String? targetUrl,
+  }) async {
+    if (_usesSharedWebView) {
+      if (_sharedWebViewInUse) throw StateError('请先关闭当前网页');
+      _sharedWebViewInUse = true;
     }
-  }();
+    Directory? directory;
+    WebViewEnvironment? env;
+    try {
+      if (Platform.isWindows) {
+        directory = await Directory.systemTemp.createTemp('dnf-webview-');
+        env = await WebViewEnvironment.create(
+          settings: WebViewEnvironmentSettings(userDataFolder: directory.path),
+        );
+      } else if (_usesSharedWebView) {
+        // Mobile plugins use the app-wide native CookieManager.
+        await WebStorageManager.instance().deleteAllData();
+        await CookieManager.instance().deleteAllCookies();
+      }
+      if (seed != null) {
+        await pushJarCookiesToWebView(
+          seed,
+          targetUrl: targetUrl,
+          environment: env,
+        );
+      }
+      return AccountWebView._(env, directory);
+    } catch (_) {
+      await AccountWebView._(env, directory).close();
+      rethrow;
+    }
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    try {
+      await environment?.dispose();
+      final directory = _directory;
+      if (directory != null &&
+          directory.parent.absolute.path ==
+              Directory.systemTemp.absolute.path &&
+          await FileSystemEntity.type(directory.path, followLinks: false) ==
+              FileSystemEntityType.directory) {
+        await directory.delete(recursive: true);
+      }
+    } catch (_) {
+      // WebView2 can briefly retain a file handle while its process exits.
+    } finally {
+      if (_usesSharedWebView) _sharedWebViewInUse = false;
+    }
+  }
 }
 
 /// Pulls cookies from the native WebView (Android WebView / Windows WebView2) into our Dart CookieJarStore.
@@ -50,9 +92,9 @@ Future<int> pullWebViewCookiesToJar(
   CookieJarStore cookieJar, {
   List<String> extraUrls = const [],
   InAppWebViewController? webViewController,
+  WebViewEnvironment? environment,
 }) async {
-  final env = await getSharedWebViewEnvironment();
-  final manager = CookieManager.instance(webViewEnvironment: env);
+  final manager = CookieManager.instance(webViewEnvironment: environment);
   final urls = <String>{...kTencentCookieSyncUrls, ...extraUrls};
   final sevenDaysLater =
       DateTime.now().millisecondsSinceEpoch ~/ 1000 + 7 * 24 * 3600;
@@ -106,9 +148,9 @@ Future<void> pushJarCookiesToWebView(
   CookieJarStore cookieJar, {
   String? targetUrl,
   InAppWebViewController? webViewController,
+  WebViewEnvironment? environment,
 }) async {
-  final env = await getSharedWebViewEnvironment();
-  final manager = CookieManager.instance(webViewEnvironment: env);
+  final manager = CookieManager.instance(webViewEnvironment: environment);
   final all = cookieJar.getAllCookies();
   for (final c in all) {
     try {
@@ -123,8 +165,9 @@ Future<void> pushJarCookiesToWebView(
         path: c.path,
         isSecure: c.secure,
         isHttpOnly: c.httpOnly,
-        expiresDate:
-            c.expiresAtEpochSec != null ? c.expiresAtEpochSec! * 1000 : null,
+        expiresDate: c.expiresAtEpochSec != null
+            ? c.expiresAtEpochSec! * 1000
+            : null,
         webViewController: webViewController,
       );
     } catch (_) {}
@@ -133,7 +176,15 @@ Future<void> pushJarCookiesToWebView(
   // Also ensure target URL has QQ Connect cookies if available
   if (targetUrl != null && targetUrl.startsWith('http')) {
     final map = cookieJar.getCookiesMapForUrl(targetUrl);
-    for (final key in const ['acctype', 'openid', 'access_token', 'appid', 'uin', 'skey', 'p_skey']) {
+    for (final key in const [
+      'acctype',
+      'openid',
+      'access_token',
+      'appid',
+      'uin',
+      'skey',
+      'p_skey',
+    ]) {
       final v = map[key];
       if (v != null && v.isNotEmpty) {
         try {
@@ -148,13 +199,6 @@ Future<void> pushJarCookiesToWebView(
       }
     }
   }
-}
-
-Future<void> clearAllWebViewCookies() async {
-  try {
-    final env = await getSharedWebViewEnvironment();
-    await CookieManager.instance(webViewEnvironment: env).deleteAllCookies();
-  } catch (_) {}
 }
 
 /// Cross-platform JS UserScript injected into Sniffer WebView to capture Fetch & XHR requests
