@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'ui/app_controller.dart';
@@ -18,15 +20,20 @@ class DnfHelperApp extends StatefulWidget {
 
 class _DnfHelperAppState extends State<DnfHelperApp> {
   final AppController _controller = AppController();
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(
+      onResume: () => unawaited(_controller.checkDailyClaims()),
+    );
     _controller.init();
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _controller.dispose();
     super.dispose();
   }

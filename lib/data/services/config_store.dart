@@ -90,6 +90,7 @@ class ConfigStore {
           profile: profile,
           history: _readHistory(raw['history']),
           cloud: _readSettings(raw['cloud']),
+          lastDailyClaimDate: raw['lastDailyClaimDate']?.toString(),
         );
       }
     } else {
@@ -232,6 +233,29 @@ class ConfigStore {
             data.copyWith(settings: _globalSettings(change(data.settings))),
       );
 
+  bool dailyClaimPending(String id, String date) {
+    final saved = _data.accounts[id];
+    final lastDate = saved?.lastDailyClaimDate;
+    return _data.settings.dailyClaimEnabled &&
+        saved != null &&
+        (lastDate == null || lastDate.compareTo(date) < 0);
+  }
+
+  Future<bool> reserveDailyClaim(String id, String date) async {
+    var reserved = false;
+    await _commit((data) {
+      if (!dailyClaimPending(id, date)) return data;
+      reserved = true;
+      return data.copyWith(
+        accounts: {
+          ...data.accounts,
+          id: data.accounts[id]!.copyWith(lastDailyClaimDate: date),
+        },
+      );
+    });
+    return reserved;
+  }
+
   Future<void> updateCloudSettings(
     String id,
     AppSettings Function(AppSettings) change,
@@ -324,9 +348,9 @@ class ConfigStore {
     });
   }
 
-  String exportActivitiesJson() => const JsonEncoder.withIndent(
-    '  ',
-  ).convert(_data.activities.map((a) => a.toJson()).toList());
+  String exportActivitiesJson() =>
+      const JsonEncoder.withIndent('  ')
+          .convert(_data.activities.map((a) => a.toJson()).toList());
 
   List<RunSummary> getHistory([String? id]) => List.unmodifiable(
     _data.accounts[id ?? activeAccountId]?.history ?? const [],

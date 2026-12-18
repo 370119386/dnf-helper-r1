@@ -92,6 +92,9 @@ class AccountLogin {
 }
 
 class AppController extends ChangeNotifier {
+  AppController({DateTime Function()? now}) : _now = now ?? DateTime.now;
+
+  final DateTime Function() _now;
   late final ConfigStore configStore;
   late final CloudSyncService cloudSyncService;
   late final String _supportPath;
@@ -123,7 +126,7 @@ class AppController extends ChangeNotifier {
   // Execution state
   _AccountSession? _running;
   bool get isRunning => identical(_running, _active);
-  bool get runInProgress => _running != null;
+  bool get runInProgress => _running != null || _checkingDailyClaims;
   String? get runningAccountName => _running == null
       ? null
       : configStore.getAccount(_running!.id).displayName;
@@ -134,7 +137,15 @@ class AppController extends ChangeNotifier {
   RunSummary? get latestSummary => history.firstOrNull;
   CancelToken? _cancelToken;
 
-  bool _accountInUse(String id) => _running?.id == id;
+  Timer? _dailyClaimTimer;
+  bool _checkingDailyClaims = false;
+  String? _dailyClaimAccountId;
+  String? _checkedDate;
+  final _checkedAccounts = <String>{};
+
+  bool _accountInUse(String id) =>
+      _running?.id == id || _dailyClaimAccountId == id;
+  DateTime get _beijingTime => _now().toUtc().add(const Duration(hours: 8));
 
   // Cloud hosting state
   final _cloudBusy = <String>{};
@@ -182,6 +193,7 @@ class AppController extends ChangeNotifier {
     activities = configStore.getActivities();
 
     _initialized = true;
+    _updateDailyClaimSchedule();
     notifyListeners();
 
     // Non-blocking background checks & automatic server activity distribution
@@ -446,6 +458,7 @@ class AppController extends ChangeNotifier {
       updated,
       cookieCount: session.cookieJar.count,
     );
+    _checkedAccounts.remove(session.id);
     _activate(session);
     notifyListeners();
     return (
@@ -548,7 +561,9 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> updateSettings(AppSettings Function(AppSettings) change) async {
+    final wasScheduled = settings.dailyClaimEnabled;
     await configStore.updateSettings(change);
+    if (wasScheduled != settings.dailyClaimEnabled) _updateDailyClaimSchedule();
     notifyListeners();
   }
 
@@ -788,6 +803,114 @@ class AppController extends ChangeNotifier {
 
   // ---- Execution ----
 
+  void _updateDailyClaimSchedule() {
+    _armDailyClaimTimer();
+    unawaited(checkDailyClaims());
+  }
+
+  void _armDailyClaimTimer() {
+    _dailyClaimTimer?.cancel();
+    if (_disposed || !_initialized || !settings.dailyClaimEnabled) return;
+    const checkInterval = Duration(minutes: 1);
+    final now = _beijingTime;
+    final scheduledTime = DateTime.utc(now.year, now.month, now.day, 23);
+    final untilStart = scheduledTime.difference(now);
+    final delay = untilStart > Duration.zero && untilStart < checkInterval
+        ? untilStart
+        : checkInterval;
+    _dailyClaimTimer = Timer(delay, _updateDailyClaimSchedule);
+  }
+
+  String? get _dueDailyClaimDate {
+    final now = _beijingTime;
+    return now.hour == 23 ? now.toIso8601String().substring(0, 10) : null;
+  }
+
+  Future<void> checkDailyClaims() async {
+    if (_disposed ||
+        !_initialized ||
+        !settings.dailyClaimEnabled ||
+        runInProgress ||
+        accountBusy) {
+      return;
+    }
+    final date = _dueDailyClaimDate;
+    if (date == null) return;
+    final targets = activities;
+    if (!targets.any(
+      (activity) => activity.enabled && activity.enabledStepCount > 0,
+    )) {
+      return;
+    }
+    if (_checkedDate != date) {
+      _checkedDate = date;
+      _checkedAccounts.clear();
+    }
+    final pending = accounts
+        .where(
+          (account) =>
+              !_checkedAccounts.contains(account.id) &&
+              configStore.dailyClaimPending(account.id, date) &&
+              !_cloudBusy.contains(account.id),
+        )
+        .toList();
+    if (pending.isEmpty) return;
+
+    _checkingDailyClaims = true;
+    notifyListeners();
+    try {
+      for (final account in pending) {
+        if (_disposed ||
+            accountBusy ||
+            !settings.dailyClaimEnabled ||
+            _dueDailyClaimDate != date) {
+          break;
+        }
+        if (!configStore.dailyClaimPending(account.id, date) ||
+            _cloudBusy.contains(account.id)) {
+          continue;
+        }
+        _dailyClaimAccountId = account.id;
+        _AccountSession? session;
+        try {
+          session = await _sessionFor(account.id);
+          if (_disposed) return;
+          if (session.cookieJar.count == 0 &&
+              configStore.getAccount(account.id).helperAuth?.isValid != true) {
+            _checkedAccounts.add(account.id);
+            continue;
+          }
+          await (session.refreshingAuth ??= _refreshSessionAuth(session));
+          if (_disposed || accountBusy || _dueDailyClaimDate != date) break;
+          if (session.auth?.loggedIn != true &&
+              session.auth?.hasHelperAuth != true) {
+            if (session.auth?.webState != ChannelAuthState.unknown &&
+                session.auth?.helperState != ChannelAuthState.unknown &&
+                session.auth != null) {
+              _checkedAccounts.add(account.id);
+            }
+            continue;
+          }
+          if (!await configStore.reserveDailyClaim(account.id, date) ||
+              _disposed) {
+            continue;
+          }
+          await _runTargets(session, targets, scheduled: true);
+        } catch (error) {
+          await session?.logger.logApp(
+            'DAILY_CLAIM',
+            '23:00 定时领取失败（${error.runtimeType}）',
+          );
+        } finally {
+          _dailyClaimAccountId = null;
+        }
+      }
+    } finally {
+      _checkingDailyClaims = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> runAll() async {
     if (runInProgress || accountBusy) return;
     await _runTargets(_active, activities);
@@ -802,8 +925,9 @@ class AppController extends ChangeNotifier {
 
   Future<void> _runTargets(
     _AccountSession session,
-    List<ActivityConfig> targets,
-  ) async {
+    List<ActivityConfig> targets, {
+    bool scheduled = false,
+  }) async {
     final runSettings = configStore.getSettings(session.id);
     _running = session;
     session.completedSteps = 0;
@@ -819,7 +943,9 @@ class AppController extends ChangeNotifier {
     try {
       await session.refreshingAuth;
       final account = configStore.getAccount(session.id);
-      await session.logger.startRunLog('DNF Helper Run');
+      await session.logger.startRunLog(
+        scheduled ? '23:00 本地定时领取' : 'DNF Helper Run',
+      );
       final summary = await runActivitiesBatch(
         account: account,
         activities: targets,
@@ -861,6 +987,7 @@ class AppController extends ChangeNotifier {
       _running = null;
       _cancelToken = null;
       notifyListeners();
+      if (!scheduled) unawaited(checkDailyClaims());
     }
   }
 
@@ -1050,6 +1177,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _dailyClaimTimer?.cancel();
     _cancelToken?.cancel();
     if (_initialized) {
       for (final session in _sessions.values) {

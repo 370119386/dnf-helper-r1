@@ -112,6 +112,7 @@ Future<({bool ok, String message})> _login(
 void main() {
   late Directory directory;
   late AppController controller;
+  late DateTime now;
   late _LocalHttpOverrides network;
 
   setUp(() async {
@@ -133,7 +134,8 @@ void main() {
       HttpOverrides.global = previousOverrides;
       await authServer.close(force: true);
     });
-    controller = AppController();
+    now = DateTime.utc(2026, 12, 17, 14, 59);
+    controller = AppController(now: () => now);
     addTearDown(controller.dispose);
     await HttpOverrides.runWithHttpOverrides(
       () => controller.init(supportDirectory: directory, refreshRemote: false),
@@ -252,6 +254,102 @@ void main() {
     },
   );
 
+  test(
+    'local schedule runs each signed-in account once at 23:00 Beijing time',
+    () async {
+      final originalId = controller.activeAccountId;
+      controller.cookieJar.setCookie(
+        const StoredCookie(
+          name: 'mock_session',
+          value: 'account-a',
+          domain: '127.0.0.1',
+        ),
+      );
+      await HttpOverrides.runWithHttpOverrides(() async {
+        expect((await _login(controller, '87654321', add: true)).ok, isTrue);
+        controller.cookieJar.setCookie(
+          const StoredCookie(
+            name: 'mock_session',
+            value: 'account-b',
+            domain: '127.0.0.1',
+          ),
+        );
+        final secondId = controller.activeAccountId;
+        expect((await _login(controller, '12349876', add: true)).ok, isTrue);
+        await controller.logout();
+        await controller.selectAccount(secondId);
+      }, network);
+      final selectedId = controller.activeAccountId;
+
+      final received = <String>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        received.add(
+          request.cookies
+                  .where((cookie) => cookie.name == 'mock_session')
+                  .firstOrNull
+                  ?.value ??
+              'missing',
+        );
+        request.response.write('{"iRet":0,"sMsg":"ok"}');
+        await request.response.close();
+      });
+      await controller.upsertActivity(
+        ActivityConfig(
+          id: 'scheduled-loopback',
+          name: '模拟定时领取',
+          createdAt: '',
+          updatedAt: '',
+          steps: [
+            ActivityStep(
+              id: 'request',
+              name: '模拟请求',
+              kind: StepKind.http,
+              http: HttpStepConfig(
+                url: 'http://127.0.0.1:${server.port}/',
+                method: 'GET',
+              ),
+            ),
+          ],
+        ),
+      );
+      await controller.updateSettings(
+        (settings) => settings.copyWith(dailyClaimEnabled: true),
+      );
+      await controller.checkDailyClaims();
+      expect(received, isEmpty);
+
+      now = DateTime.utc(2026, 12, 17, 15);
+      await controller.checkDailyClaims();
+      expect(received, ['account-a', 'account-b']);
+      expect(controller.activeAccountId, selectedId);
+      expect(
+        controller.configStore.getHistory(originalId).first.accountUin,
+        '12345678',
+      );
+      expect(controller.history.single.accountUin, '87654321');
+
+      await controller.checkDailyClaims();
+      now = DateTime.utc(2026, 12, 17, 14, 59);
+      final reloaded = AppController(now: () => now);
+      addTearDown(reloaded.dispose);
+      await reloaded.init(supportDirectory: directory, refreshRemote: false);
+      now = DateTime.utc(2026, 12, 17, 15);
+      await reloaded.checkDailyClaims();
+      expect(received, ['account-a', 'account-b']);
+      expect(reloaded.settings.dailyClaimEnabled, isTrue);
+      expect(
+        reloaded.configStore.dailyClaimPending(originalId, '2026-12-17'),
+        isFalse,
+      );
+      expect(
+        reloaded.configStore.dailyClaimPending(originalId, '2026-12-18'),
+        isTrue,
+      );
+    },
+  );
+
   testWidgets('account picker is reachable on desktop and mobile', (
     tester,
   ) async {
@@ -281,9 +379,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('我的与设置'), findsOneWidget);
     expect(find.text('移除账号'), findsOneWidget);
+    final dailyClaim = find.text('每天 23:00 自动领取').hitTestable();
+    expect(dailyClaim, findsOneWidget);
+    expect(tester.getTopLeft(dailyClaim).dy, lessThan(160));
 
     tester.view.physicalSize = const Size(390, 780);
     await tester.pumpAndSettle();
+    expect(dailyClaim, findsOneWidget);
+    expect(tester.getTopLeft(dailyClaim).dy, lessThan(160));
     await tester.tap(find.text('切换账号（2）'));
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsOneWidget);

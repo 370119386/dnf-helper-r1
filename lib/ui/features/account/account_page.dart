@@ -385,6 +385,31 @@ class _AccountPageState extends State<AccountPage> {
                         ),
                       ),
                       const SizedBox(height: 16),
+                      SoftCard(
+                        radius: 18,
+                        padding: EdgeInsets.symmetric(
+                          horizontal: wide ? 18 : 14,
+                          vertical: 4,
+                        ),
+                        child: Material(
+                          color: Colors.transparent,
+                          child: SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            secondary: Icon(
+                              Icons.schedule_rounded,
+                              color: c.accent,
+                            ),
+                            title: const Text('每天 23:00 自动领取'),
+                            subtitle: const Text('本地定时 · 北京时间 · 依次领取已登录账号'),
+                            value: ctrl.settings.dailyClaimEnabled,
+                            onChanged: (enabled) => ctrl.updateSettings(
+                              (settings) =>
+                                  settings.copyWith(dailyClaimEnabled: enabled),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
                       // 1. Account Hero Card
                       _accountOverview(
                         context,

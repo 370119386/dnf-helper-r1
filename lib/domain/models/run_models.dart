@@ -11,24 +11,24 @@ enum StepOutcome {
   skipped;
 
   String get wireValue => switch (this) {
-    StepOutcome.success => 'success',
-    StepOutcome.alreadyClaimed => 'already_claimed',
-    StepOutcome.notQualified => 'not_qualified',
-    StepOutcome.authExpired => 'auth_expired',
-    StepOutcome.rateLimited => 'rate_limited',
-    StepOutcome.error => 'error',
-    StepOutcome.skipped => 'skipped',
-  };
+        StepOutcome.success => 'success',
+        StepOutcome.alreadyClaimed => 'already_claimed',
+        StepOutcome.notQualified => 'not_qualified',
+        StepOutcome.authExpired => 'auth_expired',
+        StepOutcome.rateLimited => 'rate_limited',
+        StepOutcome.error => 'error',
+        StepOutcome.skipped => 'skipped',
+      };
 
   static StepOutcome fromWire(String raw) => switch (raw) {
-    'success' => StepOutcome.success,
-    'already_claimed' => StepOutcome.alreadyClaimed,
-    'not_qualified' => StepOutcome.notQualified,
-    'auth_expired' => StepOutcome.authExpired,
-    'rate_limited' => StepOutcome.rateLimited,
-    'skipped' => StepOutcome.skipped,
-    _ => StepOutcome.error,
-  };
+        'success' => StepOutcome.success,
+        'already_claimed' => StepOutcome.alreadyClaimed,
+        'not_qualified' => StepOutcome.notQualified,
+        'auth_expired' => StepOutcome.authExpired,
+        'rate_limited' => StepOutcome.rateLimited,
+        'skipped' => StepOutcome.skipped,
+        _ => StepOutcome.error,
+      };
 }
 
 class StepExecutionResult {
@@ -59,18 +59,18 @@ class StepExecutionResult {
   final String timestamp;
 
   Map<String, dynamic> toJson() => {
-    'stepId': stepId,
-    'stepName': stepName,
-    'activityId': activityId,
-    'activityName': activityName,
-    'outcome': outcome.wireValue,
-    'retCode': retCode,
-    'message': message,
-    'rewards': rewards,
-    'rawPreview': rawPreview,
-    'durationMs': durationMs,
-    'timestamp': timestamp,
-  };
+        'stepId': stepId,
+        'stepName': stepName,
+        'activityId': activityId,
+        'activityName': activityName,
+        'outcome': outcome.wireValue,
+        'retCode': retCode,
+        'message': message,
+        'rewards': rewards,
+        'rawPreview': rawPreview,
+        'durationMs': durationMs,
+        'timestamp': timestamp,
+      };
 
   factory StepExecutionResult.fromJson(Map<String, dynamic> json) =>
       StepExecutionResult(
@@ -85,9 +85,8 @@ class StepExecutionResult {
             ? (json['rewards'] as List).map((e) => e.toString()).toList()
             : const [],
         rawPreview: (json['rawPreview'] ?? '').toString(),
-        durationMs: json['durationMs'] is num
-            ? (json['durationMs'] as num).toInt()
-            : 0,
+        durationMs:
+            json['durationMs'] is num ? (json['durationMs'] as num).toInt() : 0,
         timestamp: (json['timestamp'] ?? '').toString(),
       );
 }
@@ -122,51 +121,49 @@ class RunSummary {
   final List<StepExecutionResult> results;
 
   Map<String, dynamic> toJson() => {
-    'runId': runId,
-    'startedAt': startedAt,
-    'finishedAt': finishedAt,
-    'accountUin': accountUin,
-    'totalSteps': totalSteps,
-    'successCount': successCount,
-    'alreadyClaimedCount': alreadyClaimedCount,
-    'notQualifiedCount': notQualifiedCount,
-    'errorCount': errorCount,
-    'authExpired': authExpired,
-    'rewards': rewards,
-    'results': results.map((r) => r.toJson()).toList(),
-  };
+        'runId': runId,
+        'startedAt': startedAt,
+        'finishedAt': finishedAt,
+        'accountUin': accountUin,
+        'totalSteps': totalSteps,
+        'successCount': successCount,
+        'alreadyClaimedCount': alreadyClaimedCount,
+        'notQualifiedCount': notQualifiedCount,
+        'errorCount': errorCount,
+        'authExpired': authExpired,
+        'rewards': rewards,
+        'results': results.map((r) => r.toJson()).toList(),
+      };
 
   factory RunSummary.fromJson(Map<String, dynamic> json) => RunSummary(
-    runId: (json['runId'] ?? '').toString(),
-    startedAt: (json['startedAt'] ?? '').toString(),
-    finishedAt: (json['finishedAt'] ?? '').toString(),
-    accountUin: json['accountUin']?.toString(),
-    totalSteps: json['totalSteps'] is num
-        ? (json['totalSteps'] as num).toInt()
-        : 0,
-    successCount: json['successCount'] is num
-        ? (json['successCount'] as num).toInt()
-        : 0,
-    alreadyClaimedCount: json['alreadyClaimedCount'] is num
-        ? (json['alreadyClaimedCount'] as num).toInt()
-        : 0,
-    notQualifiedCount: json['notQualifiedCount'] is num
-        ? (json['notQualifiedCount'] as num).toInt()
-        : 0,
-    errorCount: json['errorCount'] is num
-        ? (json['errorCount'] as num).toInt()
-        : 0,
-    authExpired: json['authExpired'] == true,
-    rewards: json['rewards'] is List
-        ? (json['rewards'] as List).map((e) => e.toString()).toList()
-        : const [],
-    results: json['results'] is List
-        ? (json['results'] as List)
-              .whereType<Map<String, dynamic>>()
-              .map(StepExecutionResult.fromJson)
-              .toList()
-        : const [],
-  );
+        runId: (json['runId'] ?? '').toString(),
+        startedAt: (json['startedAt'] ?? '').toString(),
+        finishedAt: (json['finishedAt'] ?? '').toString(),
+        accountUin: json['accountUin']?.toString(),
+        totalSteps:
+            json['totalSteps'] is num ? (json['totalSteps'] as num).toInt() : 0,
+        successCount: json['successCount'] is num
+            ? (json['successCount'] as num).toInt()
+            : 0,
+        alreadyClaimedCount: json['alreadyClaimedCount'] is num
+            ? (json['alreadyClaimedCount'] as num).toInt()
+            : 0,
+        notQualifiedCount: json['notQualifiedCount'] is num
+            ? (json['notQualifiedCount'] as num).toInt()
+            : 0,
+        errorCount:
+            json['errorCount'] is num ? (json['errorCount'] as num).toInt() : 0,
+        authExpired: json['authExpired'] == true,
+        rewards: json['rewards'] is List
+            ? (json['rewards'] as List).map((e) => e.toString()).toList()
+            : const [],
+        results: json['results'] is List
+            ? (json['results'] as List)
+                .whereType<Map<String, dynamic>>()
+                .map(StepExecutionResult.fromJson)
+                .toList()
+            : const [],
+      );
 }
 
 enum RunLogLevel { info, success, warn, error }
@@ -197,6 +194,7 @@ class AppSettings {
     this.maxDelayMs = 1600,
     this.defaultMaxRetries = 2,
     this.stopOnAuthExpired = true,
+    this.dailyClaimEnabled = false,
     this.themeMode = 'light',
     this.cloudServerUrl = 'https://sun.timeeternal.cn/dnf',
     this.cloudApiKey = '',
@@ -208,6 +206,7 @@ class AppSettings {
   final int maxDelayMs;
   final int defaultMaxRetries;
   final bool stopOnAuthExpired;
+  final bool dailyClaimEnabled;
   final String themeMode; // 'dark' | 'light' | 'system'
   final String cloudServerUrl;
   final String cloudApiKey;
@@ -219,6 +218,7 @@ class AppSettings {
     int? maxDelayMs,
     int? defaultMaxRetries,
     bool? stopOnAuthExpired,
+    bool? dailyClaimEnabled,
     String? themeMode,
     String? cloudServerUrl,
     String? cloudApiKey,
@@ -230,6 +230,7 @@ class AppSettings {
       maxDelayMs: maxDelayMs ?? this.maxDelayMs,
       defaultMaxRetries: defaultMaxRetries ?? this.defaultMaxRetries,
       stopOnAuthExpired: stopOnAuthExpired ?? this.stopOnAuthExpired,
+      dailyClaimEnabled: dailyClaimEnabled ?? this.dailyClaimEnabled,
       themeMode: themeMode ?? this.themeMode,
       cloudServerUrl: cloudServerUrl ?? this.cloudServerUrl,
       cloudApiKey: cloudApiKey ?? this.cloudApiKey,
@@ -239,36 +240,38 @@ class AppSettings {
   }
 
   Map<String, dynamic> toJson() => {
-    'minDelayMs': minDelayMs,
-    'maxDelayMs': maxDelayMs,
-    'defaultMaxRetries': defaultMaxRetries,
-    'stopOnAuthExpired': stopOnAuthExpired,
-    'themeMode': themeMode,
-    'cloudServerUrl': cloudServerUrl,
-    'cloudApiKey': cloudApiKey,
-    'cloudIyuuToken': cloudIyuuToken,
-    'cloudHosted': cloudHosted,
-  };
+        'minDelayMs': minDelayMs,
+        'maxDelayMs': maxDelayMs,
+        'defaultMaxRetries': defaultMaxRetries,
+        'stopOnAuthExpired': stopOnAuthExpired,
+        'dailyClaimEnabled': dailyClaimEnabled,
+        'themeMode': themeMode,
+        'cloudServerUrl': cloudServerUrl,
+        'cloudApiKey': cloudApiKey,
+        'cloudIyuuToken': cloudIyuuToken,
+        'cloudHosted': cloudHosted,
+      };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
-    minDelayMs: json['minDelayMs'] is num
-        ? (json['minDelayMs'] as num).toInt()
-        : 900,
-    maxDelayMs: json['maxDelayMs'] is num
-        ? (json['maxDelayMs'] as num).toInt()
-        : 1600,
-    defaultMaxRetries: json['defaultMaxRetries'] is num
-        ? (json['defaultMaxRetries'] as num).toInt()
-        : 2,
-    stopOnAuthExpired: json['stopOnAuthExpired'] != false,
-    themeMode: (json['themeMode'] ?? 'light').toString(),
-    cloudServerUrl: (json['cloudServerUrl'] ?? 'https://sun.timeeternal.cn/dnf')
-        .toString()
-        .trim(),
-    cloudApiKey: (json['cloudApiKey'] ?? '').toString(),
-    cloudIyuuToken: (json['cloudIyuuToken'] ?? '').toString(),
-    cloudHosted: json['cloudHosted'] == true,
-  );
+        minDelayMs: json['minDelayMs'] is num
+            ? (json['minDelayMs'] as num).toInt()
+            : 900,
+        maxDelayMs: json['maxDelayMs'] is num
+            ? (json['maxDelayMs'] as num).toInt()
+            : 1600,
+        defaultMaxRetries: json['defaultMaxRetries'] is num
+            ? (json['defaultMaxRetries'] as num).toInt()
+            : 2,
+        stopOnAuthExpired: json['stopOnAuthExpired'] != false,
+        dailyClaimEnabled: json['dailyClaimEnabled'] == true,
+        themeMode: (json['themeMode'] ?? 'light').toString(),
+        cloudServerUrl: (json['cloudServerUrl'] ?? 'https://sun.timeeternal.cn/dnf')
+            .toString()
+            .trim(),
+        cloudApiKey: (json['cloudApiKey'] ?? '').toString(),
+        cloudIyuuToken: (json['cloudIyuuToken'] ?? '').toString(),
+        cloudHosted: json['cloudHosted'] == true,
+      );
 }
 
 class PersistedData {
@@ -293,23 +296,24 @@ class PersistedData {
     Map<String, SavedAccount>? accounts,
     AppSettings? settings,
     List<ActivityConfig>? activities,
-  }) => PersistedData(
-    version: version,
-    activeAccountId: activeAccountId ?? this.activeAccountId,
-    legacyCookieAccountId: legacyCookieAccountId,
-    accounts: accounts ?? this.accounts,
-    settings: settings ?? this.settings,
-    activities: activities ?? this.activities,
-  );
+  }) =>
+      PersistedData(
+        version: version,
+        activeAccountId: activeAccountId ?? this.activeAccountId,
+        legacyCookieAccountId: legacyCookieAccountId,
+        accounts: accounts ?? this.accounts,
+        settings: settings ?? this.settings,
+        activities: activities ?? this.activities,
+      );
 
   Map<String, dynamic> toJson() => {
-    'version': version,
-    'activeAccountId': activeAccountId,
-    'legacyCookieAccountId': legacyCookieAccountId,
-    'accounts': accounts.values.map((a) => a.toJson()).toList(),
-    'settings': settings.toJson(),
-    'activities': activities.map((a) => a.toJson()).toList(),
-  };
+        'version': version,
+        'activeAccountId': activeAccountId,
+        'legacyCookieAccountId': legacyCookieAccountId,
+        'accounts': accounts.values.map((a) => a.toJson()).toList(),
+        'settings': settings.toJson(),
+        'activities': activities.map((a) => a.toJson()).toList(),
+      };
 }
 
 class SavedAccount {
@@ -317,37 +321,43 @@ class SavedAccount {
     required this.profile,
     this.history = const [],
     this.cloud = const AppSettings(),
+    this.lastDailyClaimDate,
   });
 
   final AccountProfile profile;
   final List<RunSummary> history;
   final AppSettings cloud;
+  final String? lastDailyClaimDate;
 
   AppSettings applyCloudSettings(AppSettings settings) => settings.copyWith(
-    cloudServerUrl: cloud.cloudServerUrl,
-    cloudApiKey: cloud.cloudApiKey,
-    cloudIyuuToken: cloud.cloudIyuuToken,
-    cloudHosted: cloud.cloudHosted,
-  );
+        cloudServerUrl: cloud.cloudServerUrl,
+        cloudApiKey: cloud.cloudApiKey,
+        cloudIyuuToken: cloud.cloudIyuuToken,
+        cloudHosted: cloud.cloudHosted,
+      );
 
   SavedAccount copyWith({
     AccountProfile? profile,
     List<RunSummary>? history,
     AppSettings? cloud,
-  }) => SavedAccount(
-    profile: profile ?? this.profile,
-    history: history ?? this.history,
-    cloud: cloud ?? this.cloud,
-  );
+    String? lastDailyClaimDate,
+  }) =>
+      SavedAccount(
+        profile: profile ?? this.profile,
+        history: history ?? this.history,
+        cloud: cloud ?? this.cloud,
+        lastDailyClaimDate: lastDailyClaimDate ?? this.lastDailyClaimDate,
+      );
 
   Map<String, dynamic> toJson() => {
-    'profile': profile.toJson(),
-    'history': history.map((h) => h.toJson()).toList(),
-    'cloud': {
-      'cloudServerUrl': cloud.cloudServerUrl,
-      'cloudApiKey': cloud.cloudApiKey,
-      'cloudIyuuToken': cloud.cloudIyuuToken,
-      'cloudHosted': cloud.cloudHosted,
-    },
-  };
+        'profile': profile.toJson(),
+        'history': history.map((h) => h.toJson()).toList(),
+        if (lastDailyClaimDate != null) 'lastDailyClaimDate': lastDailyClaimDate,
+        'cloud': {
+          'cloudServerUrl': cloud.cloudServerUrl,
+          'cloudApiKey': cloud.cloudApiKey,
+          'cloudIyuuToken': cloud.cloudIyuuToken,
+          'cloudHosted': cloud.cloudHosted,
+        },
+      };
 }
