@@ -24,6 +24,7 @@
 .flutter-plugins-dependencies
 .pub-cache/
 .pub/
+pubspec_overrides.yaml
 /build/*
 !/build/icon.png
 !/build/icon.ico
@@ -48,3 +49,16 @@ cloud/.venv/
 **/__pycache__/
 *.pyo
 .pytest_cache/
+
+# HarmonyOS / OpenHarmony local signing & build artifacts
+ohos/.sign/
+ohos/local.properties
+ohos/.hvigor/
+ohos/oh_modules/
+ohos/node_modules/
+ohos/build/
+ohos/entry/build/
+*.p12
+*.cer
+*.csr
+*.p7b

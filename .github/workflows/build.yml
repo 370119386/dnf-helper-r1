@@ -1,4 +1,4 @@
-name: Build Windows & Android Release
+name: Build Windows, Android & HarmonyOS Release
 
 on:
   push:
@@ -141,8 +141,99 @@ jobs:
           path: dist/DNF-Helper-windows-x64.zip
           if-no-files-found: error
 
+  build-ohos:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup HarmonyOS Command Line Tools
+        uses: ErBWs/setup-ohos@v2
+        with:
+          cache: true
+
+      - name: Cache OpenHarmony Flutter SDK
+        id: cache-flutter-ohos
+        uses: actions/cache@v4
+        with:
+          path: ~/flutter_ohos
+          key: flutter-ohos-3.41.9-v1
+
+      - name: Install OpenHarmony Flutter SDK (oh-3.41.9-release)
+        if: steps.cache-flutter-ohos.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch oh-3.41.9-release https://gitcode.com/CPF-Flutter/flutter_flutter.git ~/flutter_ohos
+          git -C ~/flutter_ohos tag -f 3.41.9 HEAD
+          ~/flutter_ohos/bin/flutter --version
+
+      - name: Configure OHOS toolchain environment
+        run: |
+          echo "$HOME/flutter_ohos/bin" >> "$GITHUB_PATH"
+          SDK_HOME="${DEVECO_SDK_HOME:-${HOS_SDK_HOME:-}}"
+          if [ -z "$SDK_HOME" ]; then
+            SDK_HOME=$(find "$HOME" /opt -maxdepth 5 -type d -name "sdk" 2>/dev/null | grep -iE "ohos|command-line-tools|harmony" | head -n 1 || true)
+          fi
+          echo "DEVECO_SDK_HOME=$SDK_HOME" >> "$GITHUB_ENV"
+          echo "HOS_SDK_HOME=$SDK_HOME" >> "$GITHUB_ENV"
+          echo "Detected SDK_HOME=$SDK_HOME"
+
+      - name: Prepare OHOS plugins & release signing
+        env:
+          OHOS_SIGNING_BUNDLE_B64: ${{ secrets.OHOS_SIGNING_BUNDLE_B64 }}
+        run: |
+          python3 scripts/prepare_ohos_build.py --apply
+          python3 scripts/ci_setup_ohos_signing.py
+
+      - name: Build HarmonyOS Release APP & HAP
+        env:
+          HAS_OHOS_SIGNING: ${{ secrets.OHOS_SIGNING_BUNDLE_B64 != '' }}
+        run: |
+          flutter doctor -v || true
+          flutter pub get
+          mkdir -p dist
+          if [ "$HAS_OHOS_SIGNING" = "true" ]; then
+            flutter build app --release
+            flutter build hap --release
+            APP_FILE=$(find build/ohos/app ohos/build/outputs/default -name "*-signed.app" 2>/dev/null | head -n 1 || true)
+            HAP_FILE=$(find build/ohos/hap ohos/entry/build/default/outputs/default -name "*-signed.hap" 2>/dev/null | head -n 1 || true)
+            if [ -n "$APP_FILE" ]; then
+              cp "$APP_FILE" dist/DNF-Helper-harmonyos-release.app
+            fi
+            if [ -n "$HAP_FILE" ]; then
+              cp "$HAP_FILE" dist/DNF-Helper-harmonyos-release.hap
+            fi
+            if [ ! -f dist/DNF-Helper-harmonyos-release.app ] && [ ! -f dist/DNF-Helper-harmonyos-release.hap ]; then
+              echo "ERROR: Expected signed HarmonyOS .app or .hap artifact!"
+              find build/ohos ohos/build ohos/entry/build -maxdepth 5 2>/dev/null || true
+              exit 1
+            fi
+          else
+            flutter build hap --release
+            HAP_FILE=$(find build/ohos/hap ohos/entry/build/default/outputs/default -name "*.hap" 2>/dev/null | head -n 1 || true)
+            if [ -z "$HAP_FILE" ]; then
+              echo "ERROR: No HarmonyOS .hap artifact produced!"
+              exit 1
+            fi
+            cp "$HAP_FILE" dist/DNF-Helper-harmonyos-unsigned.hap
+          fi
+          ls -lh dist/
+
+      - name: Upload HarmonyOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DNF-Helper-HarmonyOS
+          path: dist/DNF-Helper-harmonyos-*
+          if-no-files-found: error
+
   publish-release:
-    needs: [build-android, build-windows]
+    needs: [build-android, build-windows, build-ohos]
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
@@ -159,10 +250,14 @@ jobs:
           if gh release view latest --repo "${{ github.repository }}" >/dev/null 2>&1; then
             ASSETS=$(gh release view latest --repo "${{ github.repository }}" --json assets -q '.assets[].name')
             for asset in $ASSETS; do
-              if [ "$asset" != "DNF-Helper-windows-x64.zip" ] && [ "$asset" != "DNF-Helper-android-release.apk" ]; then
-                echo "Deleting stale asset: $asset"
-                gh release delete-asset latest "$asset" --repo "${{ github.repository }}" -y || true
-              fi
+              case "$asset" in
+                DNF-Helper-windows-x64.zip|DNF-Helper-android-release.apk|DNF-Helper-harmonyos-release.app|DNF-Helper-harmonyos-release.hap|DNF-Helper-harmonyos-unsigned.hap)
+                  ;;
+                *)
+                  echo "Deleting stale asset: $asset"
+                  gh release delete-asset latest "$asset" --repo "${{ github.repository }}" -y || true
+                  ;;
+              esac
             done
           fi
 
@@ -171,11 +266,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: Latest Build (Windows & Android)
+          name: Latest Build (Windows, Android & HarmonyOS)
           body: |
-            由 GitHub Actions 自动构建的最新 **Windows x64 绿色版 + Android APK** 双端安装包：
-            - Windows：解压 `DNF-Helper-windows-x64.zip` 后双击 `dnf_helper.exe` 运行
-            - Android：直接安装 `DNF-Helper-android-release.apk`
+            由 GitHub Actions 自动构建的最新 **Windows x64 + Android APK + HarmonyOS NEXT** 三端安装包：
+            - **Windows**：解压 `DNF-Helper-windows-x64.zip` 后双击 `dnf_helper.exe` 运行
+            - **Android / 鸿蒙 4.x**：直接安装 `DNF-Helper-android-release.apk`
+            - **纯血鸿蒙（HarmonyOS 5/6/7）**：`DNF-Helper-harmonyos-release.app` 可直接上传华为 AGC 邀请测试 / 发布
             - 触发提交：`${{ github.sha }}`
             - 触发分支：`${{ github.ref_name }}`
           files: release-assets/*
