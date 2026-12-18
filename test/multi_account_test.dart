@@ -37,7 +37,10 @@ class _MockAuthClient extends Fake implements HttpClient {
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) {
     if (url.host == '127.0.0.1') return delegate.openUrl(method, url);
-    if (url.host == 'ams.game.qq.com' && url.path == '/ams/userLoginSvr') {
+    if ((url.host == 'ams.game.qq.com' && url.path == '/ams/userLoginSvr') ||
+        (url.host == 'api.dnfhelper.qq.com' && url.path == '/user/login') ||
+        (url.host == 'dzhu.qq.com' &&
+            url.path == '/yoyo/dnf/getusertasklist')) {
       return delegate.openUrl(method, Uri.http('127.0.0.1:$port', url.path));
     }
     throw StateError('Unexpected mock HTTP endpoint: ${url.host}${url.path}');
@@ -114,6 +117,7 @@ void main() {
   late AppController controller;
   late DateTime now;
   late _LocalHttpOverrides network;
+  late Future<void> Function(HttpRequest) handleHelperLogin;
 
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('dnf-account-test-');
@@ -121,7 +125,27 @@ void main() {
     await _legacyAccount(directory);
     final authServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     network = _LocalHttpOverrides(authServer.port);
+    handleHelperLogin = (request) async {
+      request.response.write('{"returnCode":401}');
+      await request.response.close();
+    };
     authServer.listen((request) async {
+      if (request.uri.path == '/user/login') {
+        await handleHelperLogin(request);
+        return;
+      }
+      if (request.uri.path == '/yoyo/dnf/getusertasklist') {
+        final fields = Uri.splitQueryString(
+          await utf8.decoder.bind(request).join(),
+        );
+        request.response.write(
+          jsonEncode({
+            'returnCode': fields['token'] == 'refreshed-a' ? 0 : 401,
+          }),
+        );
+        await request.response.close();
+        return;
+      }
       final valid =
           request.cookies.any((cookie) => cookie.name == 'uin') &&
           request.cookies.any((cookie) => cookie.name == 'skey');
@@ -251,6 +275,82 @@ void main() {
       expect(controller.history.first.accountUin, '12345678');
       expect(controller.history.first.totalSteps, 1);
       expect(controller.logs, isNotEmpty);
+    },
+  );
+
+  test(
+    'silent helper refresh stays with its original account and rejects another QQ',
+    () async {
+      final original = controller.currentAccount;
+      expect((await _login(controller, '87654321', add: true)).ok, isTrue);
+      final otherId = controller.activeAccountId;
+      const expiredHelper = DnfHelperCredentials(
+        userId: 'helper-a',
+        token: 'expired-a',
+        uin: '12345678',
+        openid: 'mock-openid-a',
+        accessToken: 'mock-access-a',
+      );
+      await controller.configStore.updateAccount(
+        original.copyWith(helperAuth: expiredHelper),
+      );
+
+      final refreshing = Completer<HttpRequest>();
+      handleHelperLogin = (request) async {
+        refreshing.complete(request);
+      };
+      await controller.selectAccount(original.id);
+      final refresh = controller.refreshAuth();
+      final request = await refreshing.future.timeout(
+        const Duration(seconds: 5),
+      );
+      final form = Uri.splitQueryString(
+        await utf8.decoder.bind(request).join(),
+      );
+      expect(form['openid'], 'mock-openid-a');
+      await controller.selectAccount(otherId);
+      request.response.write(
+        jsonEncode({
+          'returnCode': 0,
+          'data': {
+            'userId': 'helper-a',
+            'token': 'refreshed-a',
+            'uin': '12345678',
+          },
+        }),
+      );
+      await request.response.close();
+      await refresh;
+      expect(controller.activeAccountId, otherId);
+      expect(controller.currentAccount.helperAuth, isNull);
+      expect(controller.accountAuth(original.id)?.hasHelperAuth, isTrue);
+      expect(
+        controller.configStore.getAccount(original.id).helperAuth?.token,
+        'refreshed-a',
+      );
+
+      await controller.configStore.updateAccount(
+        original.copyWith(helperAuth: expiredHelper),
+      );
+      handleHelperLogin = (request) async {
+        await request.drain<void>();
+        request.response.write(
+          jsonEncode({
+            'returnCode': 0,
+            'data': {
+              'userId': 'helper-b',
+              'token': 'wrong-account',
+              'uin': '87654321',
+            },
+          }),
+        );
+        await request.response.close();
+      };
+      await controller.selectAccount(original.id);
+      await controller.refreshAuth();
+      expect(controller.auth?.isHelperExpired, isTrue);
+      expect(controller.currentAccount.helperAuth?.token, 'expired-a');
+      expect(controller.configStore.getAccount(otherId).helperAuth, isNull);
     },
   );
 
