@@ -8,7 +8,7 @@
 
 #include "win32_window.h"
 
-// A window that does nothing but host a Flutter view.
+// Hosts the Flutter view and its Windows notification-area icon.
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
@@ -23,6 +23,13 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  bool AddTrayIcon(HWND window);
+  void RemoveTrayIcon(HWND window);
+  void ShowTrayMenu(HWND window);
+
+  UINT taskbar_created_message_ = 0;
+  bool has_tray_icon_ = false;
+
   // The project to run.
   flutter::DartProject project_;
 
