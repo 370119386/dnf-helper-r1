@@ -376,6 +376,18 @@ class ChroniclePartnerSession {
     await request.resolveRole();
     return request;
   }
+
+  Future<({ChroniclePartnerInfo? info, String? message})> queryPartner() async {
+    try {
+      final request = await _request();
+      final info = await _getPartnerStatus(request, account.displayName);
+      return (info: info, message: null);
+    } on _PartnerException catch (error) {
+      return (info: null, message: error.message);
+    } catch (_) {
+      return (info: null, message: '暂时无法连接编年有礼服务');
+    }
+  }
 }
 
 class _PartnerException implements Exception {
@@ -387,6 +399,7 @@ typedef ChroniclePartnerInfo = ({
   bool hasPartner,
   String partnerUserId,
   String partnerEncodeUserId,
+  String partnerNickname,
 });
 
 bool? _partnerFlag(dynamic value) {
@@ -434,6 +447,7 @@ Future<ChroniclePartnerInfo> _getPartnerStatus(
     hasPartner: hasPartner,
     partnerUserId: data['pUserId']?.toString().trim() ?? '',
     partnerEncodeUserId: data['pEncodeUserId']?.toString().trim() ?? '',
+    partnerNickname: data['pNickname']?.toString().trim() ?? '',
   );
 }
 

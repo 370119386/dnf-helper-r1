@@ -23,6 +23,12 @@ import '../domain/models/run_models.dart';
 
 const _uuid = Uuid();
 
+typedef SavedChroniclePartner = ({
+  AccountProfile account,
+  ChroniclePartnerInfo? info,
+  String? message,
+});
+
 class _AccountSession {
   _AccountSession({
     required this.id,
@@ -49,6 +55,7 @@ class _AccountSession {
   late final DnfGameDataService gameData;
   AuthSnapshot? auth;
   Future<void>? refreshingAuth;
+  Future<SavedChroniclePartner>? queryingPartner;
   final logs = <RunLogEvent>[];
   int completedSteps = 0;
   int totalSteps = 0;
@@ -108,6 +115,8 @@ class AppController extends ChangeNotifier {
   bool _disposed = false;
   bool _refreshRemote = true;
   bool get accountBusy => _changingAccount || _login != null;
+  int _chroniclePartnerRevision = 0;
+  int get chroniclePartnerRevision => _chroniclePartnerRevision;
 
   String get activeAccountId => _active.id;
   AccountProfile get currentAccount => configStore.getAccount(activeAccountId);
@@ -305,6 +314,7 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     try {
       final previous = await _sessionFor(id);
+      await previous.queryingPartner;
       await previous.refreshingAuth;
       final savedCookies = previous.cookieJar.getAllCookies();
       await previous.cookieJar.clear();
@@ -434,6 +444,7 @@ class AppController extends ChangeNotifier {
       return (ok: false, message: '该账号正在执行，请完成后再更新登录');
     }
     final session = await _sessionFor(target.id);
+    await session.queryingPartner;
     await session.refreshingAuth;
     final previousHelper = target.helperAuth;
     var helper = incoming.helperAuth ?? previousHelper;
@@ -467,6 +478,7 @@ class AppController extends ChangeNotifier {
     );
     _checkedAccounts.remove(session.id);
     _activate(session);
+    _chroniclePartnerRevision++;
     notifyListeners();
     return (
       ok: true,
@@ -504,6 +516,54 @@ class AppController extends ChangeNotifier {
     );
   }
 
+  Future<SavedChroniclePartner> loadSavedChroniclePartner(String id) async {
+    final account = configStore.getAccount(id);
+    if (account.helperAuth?.isValid != true) {
+      return (account: account, info: null, message: '尚未登录 DNF 助手');
+    }
+    if (accountBusy || _accountInUse(id) || _cloudBusy.contains(id)) {
+      return (account: account, info: null, message: '当前账号有任务执行中，请稍后刷新');
+    }
+    final session = await _sessionFor(id);
+    if (_disposed ||
+        accountBusy ||
+        _accountInUse(id) ||
+        _cloudBusy.contains(id) ||
+        !accounts.any((item) => item.id == id)) {
+      return (account: account, info: null, message: '当前账号暂时无法查询，请稍后刷新');
+    }
+    return session.queryingPartner ??= _querySavedChroniclePartner(
+      session,
+      account,
+    );
+  }
+
+  Future<SavedChroniclePartner> _querySavedChroniclePartner(
+    _AccountSession session,
+    AccountProfile account,
+  ) async {
+    try {
+      final prepared = await _prepareChroniclePartnerSession(session.id);
+      if (prepared == null) {
+        return (
+          account: configStore.getAccount(session.id),
+          info: null,
+          message: '请先刷新助手登录状态',
+        );
+      }
+      final result = await prepared.queryPartner();
+      return (
+        account: prepared.account,
+        info: result.info,
+        message: result.message,
+      );
+    } catch (_) {
+      return (account: account, info: null, message: '暂时无法查询，请稍后刷新');
+    } finally {
+      session.queryingPartner = null;
+    }
+  }
+
   Future<({bool ok, String message})> bindSavedChroniclePartners(
     String firstId,
     String secondId,
@@ -522,6 +582,8 @@ class AppController extends ChangeNotifier {
     _changingAccount = true;
     notifyListeners();
     try {
+      await _sessions[firstId]?.queryingPartner;
+      await _sessions[secondId]?.queryingPartner;
       final first = await _prepareChroniclePartnerSession(firstId);
       if (first == null) {
         return (
@@ -541,6 +603,7 @@ class AppController extends ChangeNotifier {
       return (ok: false, message: '搭档绑定暂时失败，请稍后重试');
     } finally {
       _changingAccount = false;
+      _chroniclePartnerRevision++;
       notifyListeners();
     }
   }
@@ -562,8 +625,10 @@ class AppController extends ChangeNotifier {
     _changingAccount = true;
     notifyListeners();
     try {
+      await session.queryingPartner;
       await session.refreshingAuth;
       session.auth = await session.authService.logout();
+      _chroniclePartnerRevision++;
       _resetRoles();
     } finally {
       _changingAccount = false;
@@ -578,12 +643,14 @@ class AppController extends ChangeNotifier {
     final session = _active;
     _changingAccount = true;
     try {
+      await session.queryingPartner;
       await session.refreshingAuth;
       final previous = configStore.getAccount(session.id);
       final saved = await configStore.updateAccount(update(previous));
       if (saved.helperAuth?.token != previous.helperAuth?.token ||
           saved.helperAuth?.userId != previous.helperAuth?.userId) {
         await (session.refreshingAuth ??= _refreshSessionAuth(session));
+        _chroniclePartnerRevision++;
       } else {
         session.auth = session.auth?.withAccount(saved);
       }

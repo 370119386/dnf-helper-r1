@@ -8,6 +8,8 @@ Windows 用户可另外在「我的」开启「开机自动启动」，登录 Wi
 
 客户端账号列表的「编年搭档互绑」允许选择两条已保存且助手登录有效的 QQ 账号。控制器固定双方账号会话，通过 `chronicle_engine.dart` 共用编年请求签名，先查询活动资格、邀请标识（`getcheatguardbinding`）和搭档状态（`getusertasklist`），然后调用 `binduserpartner` 绑定，并再次查询双方关系。已有其他搭档时提示用户检查官方活动页面，重复操作已互绑的账号会确认当前关系。绑定由用户确认，官方保存搭档关系，后续本地和云端的编年领奖流程都使用服务器上的实际状态。
 
+账号详情的「我的搭档」复用签名和 `getusertasklist` 查询所选账号的 `hasPartner`、`pUserId` 与 `pNickname`，支持自动更新与手动刷新，按助手用户 ID 匹配本地 QQ。登录态失效、网络异常等无法确认时显示待确认。
+
 [`activity_models.dart`](../lib/domain/models/activity_models.dart) 定义 `ActivityConfig` 和 `ActivityStep`。活动有稳定的 `id`、分类、启用状态和有序步骤。每个步骤按 `StepKind` 选择相应的配置。当前类型包括 AMS、IDE、IDE 绑角、心悦 Ceiba、编年和通用 HTTP。结果模型、设置默认值及旧 JSON 的兼容读取见 [`run_models.dart`](../lib/domain/models/run_models.dart)。
 
 ## 规则来源与持久化
