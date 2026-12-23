@@ -10,6 +10,16 @@ Windows 用户可另外在「我的」开启「开机自动启动」，登录 Wi
 
 账号详情的「我的搭档」复用签名和 `getusertasklist` 查询所选账号的 `hasPartner`、`pUserId` 与 `pNickname`，支持自动更新与手动刷新，按助手用户 ID 匹配本地 QQ。登录态失效、网络异常等无法确认时显示待确认。
 
+编年任务 043「浏览1篇内容」根据 DNF 助手官方 Android 4.15.0 的资讯页面请求执行。本地适配在 [`chronicle_content.dart`](../lib/data/services/chronicle_content.dart)，云端对应逻辑在 [`engine.py`](../cloud/engine.py)。
+
+- `game/setting` 读取游戏菜单配置，定位资讯页按钮（类型 10002）；`game/newsconfig` 取得当前游戏及子频道。
+- 官方原生请求包含稳定的 `cDeviceId` 和发行渠道 `cChannelId=2`。缺少 `cDeviceId` 时 `game/setting` 实际返回 `-20011`。客户端和云端使用稳定账号 ID 与助手用户 ID 派生客户端标识，避免读取本机硬件标识。补齐参数后，已通过匿名公开请求验证菜单、频道、内容列表与正文接口的真实返回。
+- `game/listinfov2` 使用实际频道 ID 和频道类型查询内容，根据协议类型构造普通或推荐列表请求，从返回的 `list` 选取具备有效 `iInfoId` 的图文资讯。
+- `report/reportexposure`（`info_click`）记录所选内容，`game/detailinfov2` 读取正文。读取后等待 5 秒并按实际经过的时间提交 `game/inforeportapp` 阅读记录，推荐频道的查看记录按频道配置提交，滚动字段保持为零。
+- 正文读取失败时跳过该次行为上报；成功后上报任务 043，重新查询 `getusertasklist` 获取官方状态。仅在 `mStatus=2` 时领取经验，状态未完成或领取失败会在结果中提示。
+
+回归测试使用模拟游戏菜单、频道与内容响应，覆盖成功领取、接口失败和官方仍未完成等情况，真实游戏账号需在客户端运行时验证。
+
 [`activity_models.dart`](../lib/domain/models/activity_models.dart) 定义 `ActivityConfig` 和 `ActivityStep`。活动有稳定的 `id`、分类、启用状态和有序步骤。每个步骤按 `StepKind` 选择相应的配置。当前类型包括 AMS、IDE、IDE 绑角、心悦 Ceiba、编年和通用 HTTP。结果模型、设置默认值及旧 JSON 的兼容读取见 [`run_models.dart`](../lib/domain/models/run_models.dart)。
 
 ## 规则来源与持久化

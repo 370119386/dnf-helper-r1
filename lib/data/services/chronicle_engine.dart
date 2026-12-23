@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import '../../domain/models/account_models.dart';
 import '../../domain/models/activity_models.dart';
 import '../../domain/models/run_models.dart';
+import 'chronicle_content.dart';
 import 'direct_http_client.dart';
 
 const String kChronicleTghAppId = '1000045';
@@ -170,6 +171,12 @@ class _ChronicleRequest {
         : rawUin.replaceFirst(RegExp(r'^QC:', caseSensitive: false), '');
     userId = helper.userId.trim();
     token = helper.token.trim();
+    // The native API requires a client identifier. Use the stable account ID
+    // to generate one without collecting device hardware identifiers.
+    nativeClientId = sha256
+        .convert(utf8.encode('dnf-helper-native:${account.id}:$userId'))
+        .toString()
+        .substring(0, 32);
     sPartition = account.areaId.trim();
     sRoleId = account.roleId.trim();
     uniqueRoleId =
@@ -222,6 +229,7 @@ class _ChronicleRequest {
       subGameId;
   late String uniqueRoleId;
   late final Map<String, String> baseHeaders;
+  late final String nativeClientId;
 
   Future<Map<String, dynamic>> nativePost(
     String subPath, [
@@ -232,6 +240,8 @@ class _ChronicleRequest {
       'token': token,
       'cGameId': kChronicleGameId,
       'cCurrentGameId': subGameId,
+      'cDeviceId': nativeClientId,
+      'cChannelId': '2',
       'gameId': kChronicleGameId,
       'cLoginType': '1',
       'cSystem': 'android',
@@ -647,11 +657,24 @@ Future<StepExecutionResult> runChronicleAutomation({
     return null;
   }
 
-  Future<void> executeNativeBehavior(Map<String, dynamic> task) async {
+  bool isContentBrowseTask(Map<String, dynamic> task) =>
+      _asInt(task['mActionId']) == 43 ||
+      RegExp(r'(?:浏览|阅读).*(?:内容|文章|资讯)').hasMatch((task['name'] ?? '').toString());
+
+  Future<bool> executeNativeBehavior(Map<String, dynamic> task) async {
     final name = (task['name'] ?? '').toString();
     final actionId = (task['mActionId'] ?? '').toString();
 
-    if (RegExp(r'排行').hasMatch(name)) {
+    if (isContentBrowseTask(task)) {
+      final browsed = await browseChronicleContent(
+        nativePost: nativePost,
+        gameId: kChronicleGameId,
+        subGameId: subGameId,
+        delay: delay,
+        onLog: onSubLog,
+      );
+      if (!browsed) return false;
+    } else if (RegExp(r'排行').hasMatch(name)) {
       final locRes = await yoyoPost('/share/getalllocations');
       final profRes = await yoyoPost(
         '/share/getlbsprofessionlist',
@@ -762,27 +785,14 @@ Future<StepExecutionResult> runChronicleAutomation({
           '编年行为[浏览动态] => momentId=$momentId, ret=${detailRes['returnCode'] ?? detailRes['result'] ?? 'ok'}',
         );
       } else {
-        final infoList = await nativePost(
-          '/game/listinfov2',
-          {'page': '1', 'pageSize': '10', 'type': '0'},
+        final browsed = await browseChronicleContent(
+          nativePost: nativePost,
+          gameId: kChronicleGameId,
+          subGameId: subGameId,
+          delay: delay,
+          onLog: onSubLog,
         );
-        final data = infoList['data'];
-        final arr =
-            data is Map && data['list'] is List ? data['list'] as List : const [];
-        final first =
-            arr.isNotEmpty && arr.first is Map ? arr.first as Map : const {};
-        final infoId =
-            (first['iInfoId'] ?? first['infoId'] ?? first['id'] ?? '').toString();
-        final detailRes = infoId.isNotEmpty
-            ? await nativePost(
-                '/game/infocolumndetail',
-                {'infoId': infoId, 'iInfoId': infoId},
-              )
-            : infoList;
-        onSubLog?.call(
-          RunLogLevel.info,
-          '编年行为[浏览资讯] => infoId=${infoId.isNotEmpty ? infoId : 'list'}, ret=${detailRes['returnCode'] ?? detailRes['result'] ?? 'ok'}',
-        );
+        if (!browsed) return false;
       }
     }
 
@@ -795,12 +805,15 @@ Future<StepExecutionResult> runChronicleAutomation({
         '编年上报 actionreport【${name.isNotEmpty ? name : actionId}】(actionId=$actionId) => ret=$repCode${repMsg.isNotEmpty ? ' ($repMsg)' : ''}',
       );
     }
+    return true;
   }
 
   final rewards = <String>[];
   var claimedExpCount = 0;
   var claimedGiftCount = 0;
   var reportedCount = 0;
+  var pendingContentTask = false;
+  var pendingContentReward = false;
 
   try {
     final taskRes = await yoyoPost('/dnf/getusertasklist');
@@ -858,9 +871,12 @@ Future<StepExecutionResult> runChronicleAutomation({
             !RegExp(r'签到|地下城|登录游戏|在线|通关').hasMatch(name);
       }).toList();
 
+      var contentReported = false;
       for (final task in unfinished) {
-        await executeNativeBehavior(task);
-        reportedCount++;
+        if (await executeNativeBehavior(task)) {
+          reportedCount++;
+          if (isContentBrowseTask(task)) contentReported = true;
+        }
         await delay(const Duration(milliseconds: 600));
       }
 
@@ -869,6 +885,21 @@ Future<StepExecutionResult> runChronicleAutomation({
         final refreshedList = extractTasks(refreshed);
         if (refreshedList.isNotEmpty) {
           tasks = refreshedList;
+        }
+        // Native reading records can reach the activity service asynchronously.
+        // Recheck the official state without repeating the browsing requests.
+        if (contentReported) {
+          for (final seconds in [1, 2]) {
+            if (!tasks.any((task) =>
+                isContentBrowseTask(task) && _asInt(task['mStatus']) == 0)) {
+              break;
+            }
+            await delay(Duration(seconds: seconds));
+            final next = extractTasks(await yoyoPost('/dnf/getusertasklist'));
+            if (next.isNotEmpty) tasks = next;
+          }
+        }
+        if (tasks.isNotEmpty) {
           for (final u in unfinished) {
             final uId = (u['mActionId'] ?? '').toString();
             final after = tasks.cast<Map<String, dynamic>?>().firstWhere(
@@ -884,6 +915,9 @@ Future<StepExecutionResult> runChronicleAutomation({
           }
         }
       }
+      pendingContentTask = tasks.any(
+        (task) => isContentBrowseTask(task) && _asInt(task['mStatus']) == 0,
+      );
     }
 
     // 3. Claim task exp
@@ -910,6 +944,7 @@ Future<StepExecutionResult> runChronicleAutomation({
             rewards.add('${name.isNotEmpty ? name : mActionId} (+$mExp经验)');
             onSubLog?.call(RunLogLevel.success, '编年领经验成功：【$name】+$mExp');
           } else {
+            if (isContentBrowseTask(task)) pendingContentReward = true;
             onSubLog?.call(
               RunLogLevel.info,
               '编年任务【$name】：${claim['returnMsg'] ?? claim['msg'] ?? '不可领取'}',
@@ -1173,6 +1208,11 @@ Future<StepExecutionResult> runChronicleAutomation({
     }
 
     final totalClaimed = claimedExpCount + claimedGiftCount;
+    var message = totalClaimed > 0
+        ? '编年有礼 4.0 完成：上报 $reportedCount 项行为，领取 $claimedExpCount 项经验、$claimedGiftCount 个礼包'
+        : '编年有礼 4.0 今日暂无更多可领奖励（已上报 $reportedCount 项行为）';
+    if (pendingContentTask) message += '；浏览内容任务尚未完成';
+    if (pendingContentReward) message += '；浏览内容经验尚未领取';
     return StepExecutionResult(
       stepId: stepId,
       stepName: stepName,
@@ -1180,11 +1220,11 @@ Future<StepExecutionResult> runChronicleAutomation({
       activityName: activityName,
       outcome: totalClaimed > 0
           ? StepOutcome.success
+          : pendingContentTask || pendingContentReward
+          ? StepOutcome.notQualified
           : StepOutcome.alreadyClaimed,
       retCode: '0',
-      message: totalClaimed > 0
-          ? '编年有礼 4.0 完成：上报 $reportedCount 项行为，领取 $claimedExpCount 项经验、$claimedGiftCount 个礼包'
-          : '编年有礼 4.0 今日暂无更多可领奖励（已上报 $reportedCount 项行为）',
+      message: message,
       rewards: rewards,
       rawPreview:
           'reported=$reportedCount, exp=$claimedExpCount, gifts=$claimedGiftCount',
