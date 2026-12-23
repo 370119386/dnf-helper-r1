@@ -365,6 +365,7 @@ void main() {
           domain: '127.0.0.1',
         ),
       );
+      await controller.cookieJar.save();
       await HttpOverrides.runWithHttpOverrides(() async {
         expect((await _login(controller, '87654321', add: true)).ok, isTrue);
         controller.cookieJar.setCookie(
@@ -374,6 +375,7 @@ void main() {
             domain: '127.0.0.1',
           ),
         );
+        await controller.cookieJar.save();
         final secondId = controller.activeAccountId;
         expect((await _login(controller, '12349876', add: true)).ok, isTrue);
         await controller.logout();
@@ -447,6 +449,21 @@ void main() {
         reloaded.configStore.dailyClaimPending(originalId, '2026-12-18'),
         isTrue,
       );
+      // Editing the time on a day already reserved must not execute twice.
+      await reloaded.updateSettings(
+        (settings) => settings.copyWith(dailyClaimTimeSeconds: 23 * 3600 + 1),
+      );
+      now = DateTime.utc(2026, 12, 17, 15, 0, 1);
+      await reloaded.checkDailyClaims();
+      expect(received, ['account-a', 'account-b']);
+      expect(reloaded.settings.dailyClaimTimeLabel, '23:00:01');
+
+      now = DateTime.utc(2026, 12, 18, 15);
+      await reloaded.checkDailyClaims();
+      expect(received, ['account-a', 'account-b']);
+      now = DateTime.utc(2026, 12, 18, 15, 0, 1);
+      await reloaded.checkDailyClaims();
+      expect(received, ['account-a', 'account-b', 'account-a', 'account-b']);
     },
   );
 
@@ -479,7 +496,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('我的与设置'), findsOneWidget);
     expect(find.text('移除账号'), findsOneWidget);
-    final dailyClaim = find.text('每天 23:00 自动领取').hitTestable();
+    final dailyClaim = find.text('每天自动领取').hitTestable();
     expect(dailyClaim, findsOneWidget);
     expect(tester.getTopLeft(dailyClaim).dy, lessThan(160));
 
@@ -487,6 +504,39 @@ void main() {
     await tester.pumpAndSettle();
     expect(dailyClaim, findsOneWidget);
     expect(tester.getTopLeft(dailyClaim).dy, lessThan(160));
+    await tester.tap(find.text('23:00:00').hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('设置定时领取时间'), findsOneWidget);
+    expect(find.byType(DropdownButtonFormField<int>), findsNWidgets(3));
+    await tester.tap(find.byType(DropdownButtonFormField<int>).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('01').last);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .state<FormFieldState<int>>(
+            find.byType(DropdownButtonFormField<int>).last,
+          )
+          .value,
+      1,
+    );
+    await tester.tap(find.text('保存时间'));
+    await tester.pumpAndSettle();
+    // The dialog saves through actual file I/O. Flush the fake event loop
+    // between real asynchronous file operations.
+    for (
+      var i = 0;
+      i < 40 && controller.settings.dailyClaimTimeLabel != '23:00:01';
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pumpAndSettle();
+    }
+    expect(controller.settings.dailyClaimTimeLabel, '23:00:01');
+    await tester.ensureVisible(find.text('切换账号（2）'));
+
     await tester.tap(find.text('切换账号（2）'));
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsOneWidget);
