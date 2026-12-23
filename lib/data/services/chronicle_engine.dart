@@ -68,7 +68,8 @@ String? extractCircleIdFromPayload(dynamic payload) {
     if (arr is! List) continue;
     for (final item in arr) {
       if (item is! Map) continue;
-      final raw = item['cleId'] ?? item['cirId'] ?? item['circleId'] ?? item['id'];
+      final raw =
+          item['cleId'] ?? item['cirId'] ?? item['circleId'] ?? item['id'];
       final str = raw?.toString().trim() ?? '';
       if (str.isNotEmpty && str != '0') return str;
     }
@@ -101,10 +102,9 @@ String? extractUniqueRoleIdFromPayload(
         obj['uniqueRoleId'] ?? obj['unique_role_id'] ?? obj['sUniqueRoleId'];
     if (rawUnique != null && rawUnique.toString().trim().isNotEmpty) {
       final uniqueStr = rawUnique.toString().trim();
-      final roleStr =
-          (obj['roleId'] ?? obj['sRoleId'] ?? obj['role_id'] ?? '')
-              .toString()
-              .trim();
+      final roleStr = (obj['roleId'] ?? obj['sRoleId'] ?? obj['role_id'] ?? '')
+          .toString()
+          .trim();
       final mainVal =
           obj['isMainRole'] ?? obj['is_main_role'] ?? obj['mainRole'] ?? 0;
       final isMain = int.tryParse(mainVal.toString()) == 1;
@@ -156,84 +156,72 @@ int? _asInt(dynamic v) {
 typedef SubLogCallback = void Function(RunLogLevel level, String message);
 typedef SleepFn = Future<void> Function(Duration duration);
 
-Future<StepExecutionResult> runChronicleAutomation({
-  required AccountProfile account,
-  required String activityId,
-  required String activityName,
-  required String stepId,
-  required String stepName,
-  required ChronicleStepConfig config,
-  required FetcherFn fetcher,
-  String? sessionOpenid,
-  String? sessionAccessToken,
-  SubLogCallback? onSubLog,
-  SleepFn? sleep,
-}) async {
-  final sw = Stopwatch()..start();
-  final timestamp = DateTime.now().toIso8601String();
-  final helper = account.helperAuth;
-  final delay = sleep ?? Future<void>.delayed;
+class _ChronicleRequest {
+  _ChronicleRequest({
+    required AccountProfile account,
+    required DnfHelperCredentials helper,
+    required this.fetcher,
+    String? sessionOpenid,
+    String? sessionAccessToken,
+  }) {
+    final rawUin = helper.uin ?? account.uin ?? '';
+    uin = RegExp(r'^\d{5,15}$').hasMatch(rawUin)
+        ? rawUin
+        : rawUin.replaceFirst(RegExp(r'^QC:', caseSensitive: false), '');
+    userId = helper.userId.trim();
+    token = helper.token.trim();
+    sPartition = account.areaId.trim();
+    sRoleId = account.roleId.trim();
+    uniqueRoleId =
+        (helper.uniqueRoleId.isNotEmpty ? helper.uniqueRoleId : sRoleId).trim();
+    appOpenid = (helper.openid ?? sessionOpenid ?? '').trim();
+    accessToken = (helper.accessToken ?? sessionAccessToken ?? '').trim();
 
-  if (helper == null || !helper.isValid) {
-    return StepExecutionResult(
-      stepId: stepId,
-      stepName: stepName,
-      activityId: activityId,
-      activityName: activityName,
-      outcome: StepOutcome.notQualified,
-      retCode: 'NO_HELPER_TOKEN',
-      message: '尚未配置 DNF 助手凭据（userId / token），请先在「账号」页点击「QQ 一码双登」',
-      rewards: const [],
-      rawPreview: 'missing helperAuth.userId or helperAuth.token',
-      durationMs: sw.elapsedMilliseconds,
-      timestamp: timestamp,
-    );
+    final kcCookieParts = <String>['acctype=qc'];
+    if (uin.isNotEmpty) kcCookieParts.add('uin=o0$uin');
+    if (appOpenid.isNotEmpty) {
+      kcCookieParts.addAll([
+        'openid=$appOpenid',
+        'openId=$appOpenid',
+        'appOpenid=$appOpenid',
+        'appOpenId=$appOpenid',
+      ]);
+    }
+    if (accessToken.isNotEmpty) {
+      kcCookieParts.addAll([
+        'access_token=$accessToken',
+        'accessToken=$accessToken',
+      ]);
+    }
+    kcCookieParts.addAll(['appid=$kChronicleAppId', 'appId=$kChronicleAppId']);
+    final kcCookieHeader = appOpenid.isNotEmpty && accessToken.isNotEmpty
+        ? kcCookieParts.join('; ')
+        : '';
+
+    baseHeaders = <String, String>{
+      'Clsq-Verify': buildClsqVerifyHeader(token, uin, userId),
+      'Referer': 'https://dzhu.qq.com/fe/dnf/calculation4.0/',
+      'Origin': 'https://dzhu.qq.com',
+      'User-Agent': kChronicleWebViewUa,
+      if (kcCookieHeader.isNotEmpty) 'Cookie': kcCookieHeader,
+    };
+
+    subGameId = helper.cGameId.isNotEmpty
+        ? helper.cGameId
+        : kChronicleSubGameId;
   }
 
-  final rawUin = helper.uin ?? account.uin ?? '';
-  final uin = RegExp(r'^\d{5,15}$').hasMatch(rawUin)
-      ? rawUin
-      : rawUin.replaceFirst(RegExp(r'^QC:', caseSensitive: false), '');
-  final userId = helper.userId.trim();
-  final token = helper.token.trim();
-  final sPartition = account.areaId.trim();
-  final sRoleId = account.roleId.trim();
-  var uniqueRoleId =
-      (helper.uniqueRoleId.isNotEmpty ? helper.uniqueRoleId : sRoleId).trim();
-  final appOpenid = (helper.openid ?? sessionOpenid ?? '').trim();
-  final accessToken = (helper.accessToken ?? sessionAccessToken ?? '').trim();
-
-  final kcCookieParts = <String>['acctype=qc'];
-  if (uin.isNotEmpty) kcCookieParts.add('uin=o0$uin');
-  if (appOpenid.isNotEmpty) {
-    kcCookieParts.addAll([
-      'openid=$appOpenid',
-      'openId=$appOpenid',
-      'appOpenid=$appOpenid',
-      'appOpenId=$appOpenid',
-    ]);
-  }
-  if (accessToken.isNotEmpty) {
-    kcCookieParts
-        .addAll(['access_token=$accessToken', 'accessToken=$accessToken']);
-  }
-  kcCookieParts
-      .addAll(['appid=$kChronicleAppId', 'appId=$kChronicleAppId']);
-  final kcCookieHeader =
-      appOpenid.isNotEmpty && accessToken.isNotEmpty
-          ? kcCookieParts.join('; ')
-          : '';
-
-  final baseHeaders = <String, String>{
-    'Clsq-Verify': buildClsqVerifyHeader(token, uin, userId),
-    'Referer': 'https://dzhu.qq.com/fe/dnf/calculation4.0/',
-    'Origin': 'https://dzhu.qq.com',
-    'User-Agent': kChronicleWebViewUa,
-    if (kcCookieHeader.isNotEmpty) 'Cookie': kcCookieHeader,
-  };
-
-  final subGameId =
-      helper.cGameId.isNotEmpty ? helper.cGameId : kChronicleSubGameId;
+  final FetcherFn fetcher;
+  late final String uin,
+      userId,
+      token,
+      sPartition,
+      sRoleId,
+      appOpenid,
+      accessToken,
+      subGameId;
+  late String uniqueRoleId;
+  late final Map<String, String> baseHeaders;
 
   Future<Map<String, dynamic>> nativePost(
     String subPath, [
@@ -275,52 +263,55 @@ Future<StepExecutionResult> runChronicleAutomation({
     };
   }
 
-  // Resolve 10-digit Assistant uniqueRoleId when only 8-digit game roleId is saved
-  if (uniqueRoleId.isEmpty || uniqueRoleId == sRoleId) {
-    final probes = <({String ep, Map<String, String> ex})>[
-      (ep: '/game/mainroles', ex: const {}),
-      (ep: '/game/allrolelistv2', ex: {'targetUserId': userId}),
-      (ep: '/game/allrolelist', ex: {'targetUserId': userId}),
-    ];
-    for (final p in probes) {
-      try {
-        final roleRes = await nativePost(p.ep, p.ex);
-        final resolved =
-            extractUniqueRoleIdFromPayload(roleRes, targetRoleId: sRoleId);
-        if (resolved != null && resolved != sRoleId) {
-          uniqueRoleId = resolved;
-          onSubLog?.call(
-            RunLogLevel.info,
-            '编年有礼 4.0：已自动解析助手 uniqueRoleId=$uniqueRoleId',
+  Future<void> resolveRole([SubLogCallback? onSubLog]) async {
+    if (uniqueRoleId.isEmpty || uniqueRoleId == sRoleId) {
+      final probes = <({String ep, Map<String, String> ex})>[
+        (ep: '/game/mainroles', ex: const {}),
+        (ep: '/game/allrolelistv2', ex: {'targetUserId': userId}),
+        (ep: '/game/allrolelist', ex: {'targetUserId': userId}),
+      ];
+      for (final p in probes) {
+        try {
+          final roleRes = await nativePost(p.ep, p.ex);
+          final resolved = extractUniqueRoleIdFromPayload(
+            roleRes,
+            targetRoleId: sRoleId,
           );
-          break;
-        }
-      } catch (_) {}
+          if (resolved != null && resolved != sRoleId) {
+            uniqueRoleId = resolved;
+            onSubLog?.call(
+              RunLogLevel.info,
+              '编年有礼 4.0：已自动解析助手 uniqueRoleId=$uniqueRoleId',
+            );
+            break;
+          }
+        } catch (_) {}
+      }
     }
   }
 
   Map<String, String> buildPeakFo() => {
-        'userId': userId,
-        'gameId': kChronicleGameId,
-        'sPartition': sPartition,
-        'sRoleId': sRoleId,
-        'game_code': 'dnf',
-        'token': token,
-        'uin': uin,
-        'uniqueRoleId': uniqueRoleId,
-        'openid': '',
-        if (appOpenid.isNotEmpty) 'appOpenid': appOpenid,
-        if (accessToken.isNotEmpty) 'accessToken': accessToken,
-      };
+    'userId': userId,
+    'gameId': kChronicleGameId,
+    'sPartition': sPartition,
+    'sRoleId': sRoleId,
+    'game_code': 'dnf',
+    'token': token,
+    'uin': uin,
+    'uniqueRoleId': uniqueRoleId,
+    'openid': '',
+    if (appOpenid.isNotEmpty) 'appOpenid': appOpenid,
+    if (accessToken.isNotEmpty) 'accessToken': accessToken,
+  };
 
   Map<String, String> buildBaseFo() => {
-        ...buildPeakFo(),
-        'cGameId': subGameId,
-        'cCurrentGameId': subGameId,
-        'cSystem': 'android',
-        'cClientVersionCode': kChronicleVersionCode,
-        'cClientVersionName': kChronicleVersionName,
-      };
+    ...buildPeakFo(),
+    'cGameId': subGameId,
+    'cCurrentGameId': subGameId,
+    'cSystem': 'android',
+    'cClientVersionCode': kChronicleVersionCode,
+    'cClientVersionName': kChronicleVersionName,
+  };
 
   Future<Map<String, dynamic>> yoyoPost(
     String subPath, [
@@ -355,6 +346,216 @@ Future<StepExecutionResult> runChronicleAutomation({
       'returnMsg': text.length > 200 ? text.substring(0, 200) : text,
     };
   }
+}
+
+class ChroniclePartnerSession {
+  const ChroniclePartnerSession({
+    required this.account,
+    required this.fetcher,
+    this.sessionOpenid,
+    this.sessionAccessToken,
+  });
+
+  final AccountProfile account;
+  final FetcherFn fetcher;
+  final String? sessionOpenid;
+  final String? sessionAccessToken;
+
+  Future<_ChronicleRequest> _request() async {
+    final helper = account.helperAuth;
+    if (helper == null || !helper.isValid) {
+      throw _PartnerException('${account.displayName} 请先登录 DNF 助手');
+    }
+    final request = _ChronicleRequest(
+      account: account,
+      helper: helper,
+      fetcher: fetcher,
+      sessionOpenid: sessionOpenid,
+      sessionAccessToken: sessionAccessToken,
+    );
+    await request.resolveRole();
+    return request;
+  }
+}
+
+class _PartnerException implements Exception {
+  const _PartnerException(this.message);
+  final String message;
+}
+
+typedef ChroniclePartnerInfo = ({
+  bool hasPartner,
+  String partnerUserId,
+  String partnerEncodeUserId,
+});
+
+bool? _partnerFlag(dynamic value) {
+  if (value is bool) return value;
+  return switch (_asInt(value)) {
+    0 => false,
+    1 => true,
+    _ => null,
+  };
+}
+
+Future<String> _getPartnerEncodeId(
+  _ChronicleRequest request,
+  String name,
+) async {
+  final response = await request.yoyoPost('/dnf/getcheatguardbinding');
+  final data = response['data'];
+  if (_asInt(response['returnCode']) != 0 ||
+      data is! Map ||
+      _partnerFlag(data['is_allow_enter']) != true ||
+      _partnerFlag(data['is_need_transfer']) == true) {
+    throw _PartnerException('$name 暂时无法进入编年有礼，请检查助手登录与活动资格');
+  }
+  final id = data['encodeUserId']?.toString().trim() ?? '';
+  if (id.isEmpty) {
+    throw _PartnerException('$name 未取得编年有礼邀请标识');
+  }
+  return id;
+}
+
+Future<ChroniclePartnerInfo> _getPartnerStatus(
+  _ChronicleRequest request,
+  String name,
+) async {
+  final response = await request.yoyoPost('/dnf/getusertasklist');
+  final data = response['data'];
+  if (_asInt(response['returnCode']) != 0 || data is! Map) {
+    throw _PartnerException('$name 无法查询搭档状态，请检查助手登录');
+  }
+  final hasPartner = _partnerFlag(data['hasPartner']);
+  if (hasPartner == null) {
+    throw _PartnerException('$name 的搭档状态不可用，请稍后重试');
+  }
+  return (
+    hasPartner: hasPartner,
+    partnerUserId: data['pUserId']?.toString().trim() ?? '',
+    partnerEncodeUserId: data['pEncodeUserId']?.toString().trim() ?? '',
+  );
+}
+
+/// Binds two locally authorized accounts through the Chronicle 4.0 invite flow.
+/// The official bind operation establishes a reciprocal partnership in one call.
+Future<({bool ok, String message})> bindChroniclePartners({
+  required ChroniclePartnerSession first,
+  required ChroniclePartnerSession second,
+}) async {
+  final firstName = first.account.displayName;
+  final secondName = second.account.displayName;
+  bool matches(ChroniclePartnerInfo status, String userId, String encodeId) =>
+      status.hasPartner &&
+      (status.partnerUserId == userId ||
+          status.partnerEncodeUserId == encodeId);
+
+  try {
+    if (first.account.id == second.account.id) {
+      return (ok: false, message: '请选择两个不同的 QQ 账号');
+    }
+    final a = await first._request();
+    final b = await second._request();
+    if (a.userId == b.userId || (a.uin.isNotEmpty && a.uin == b.uin)) {
+      return (ok: false, message: '请选择两个不同的 QQ 账号');
+    }
+    final aId = await _getPartnerEncodeId(a, firstName);
+    final bId = await _getPartnerEncodeId(b, secondName);
+    if (aId == bId) {
+      return (ok: false, message: '两个账号的编年邀请标识相同');
+    }
+    final aStatus = await _getPartnerStatus(a, firstName);
+    final bStatus = await _getPartnerStatus(b, secondName);
+    if (matches(aStatus, b.userId, bId) && matches(bStatus, a.userId, aId)) {
+      return (ok: true, message: '双方已互为编年有礼搭档');
+    }
+    if (aStatus.hasPartner || bStatus.hasPartner) {
+      return (ok: false, message: '至少一个账号已有搭档，请先在官方活动页面确认搭档关系');
+    }
+
+    // A network interruption can occur after the official service has processed
+    // the bind. Query both sides before reporting the outcome or allowing retry.
+    Map<String, dynamic>? bindResponse;
+    try {
+      bindResponse = await a.yoyoPost('/dnf/binduserpartner', {
+        'pEncodeUserId': bId,
+        'isBind': '1',
+      });
+    } catch (_) {}
+    try {
+      final afterA = await _getPartnerStatus(a, firstName);
+      final afterB = await _getPartnerStatus(b, secondName);
+      if (matches(afterA, b.userId, bId) && matches(afterB, a.userId, aId)) {
+        return (ok: true, message: '编年有礼搭档绑定成功');
+      }
+    } catch (_) {
+      return (ok: false, message: '绑定结果暂时无法确认，请稍后重新查询');
+    }
+    final code = _asInt(bindResponse?['result']);
+    return (
+      ok: false,
+      message: code == null || code == 0
+          ? '双方搭档状态尚未确认，请稍后重试'
+          : '官方绑定失败（$code），请检查活动资格和搭档状态',
+    );
+  } on _PartnerException catch (e) {
+    return (ok: false, message: e.message);
+  } catch (_) {
+    return (ok: false, message: '无法连接编年有礼服务，请稍后重试');
+  }
+}
+
+Future<StepExecutionResult> runChronicleAutomation({
+  required AccountProfile account,
+  required String activityId,
+  required String activityName,
+  required String stepId,
+  required String stepName,
+  required ChronicleStepConfig config,
+  required FetcherFn fetcher,
+  String? sessionOpenid,
+  String? sessionAccessToken,
+  SubLogCallback? onSubLog,
+  SleepFn? sleep,
+}) async {
+  final sw = Stopwatch()..start();
+  final timestamp = DateTime.now().toIso8601String();
+  final helper = account.helperAuth;
+  final delay = sleep ?? Future<void>.delayed;
+
+  if (helper == null || !helper.isValid) {
+    return StepExecutionResult(
+      stepId: stepId,
+      stepName: stepName,
+      activityId: activityId,
+      activityName: activityName,
+      outcome: StepOutcome.notQualified,
+      retCode: 'NO_HELPER_TOKEN',
+      message: '尚未配置 DNF 助手凭据（userId / token），请先在「账号」页点击「QQ 一码双登」',
+      rewards: const [],
+      rawPreview: 'missing helperAuth.userId or helperAuth.token',
+      durationMs: sw.elapsedMilliseconds,
+      timestamp: timestamp,
+    );
+  }
+
+  final request = _ChronicleRequest(
+    account: account,
+    helper: helper,
+    fetcher: fetcher,
+    sessionOpenid: sessionOpenid,
+    sessionAccessToken: sessionAccessToken,
+  );
+  await request.resolveRole(onSubLog);
+  final userId = request.userId;
+  final sRoleId = request.sRoleId;
+  final uniqueRoleId = request.uniqueRoleId;
+  final accessToken = request.accessToken;
+  final subGameId = request.subGameId;
+  final nativePost = request.nativePost;
+  final yoyoPost = request.yoyoPost;
+  final buildPeakFo = request.buildPeakFo;
+  final baseHeaders = request.baseHeaders;
 
   Future<Map<String, dynamic>> peakGet(
     String subPath, [

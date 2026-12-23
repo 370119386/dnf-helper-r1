@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 
 import '../data/services/activity_runner.dart';
 import '../data/services/auth_service.dart';
+import '../data/services/chronicle_engine.dart';
 import '../data/services/cloud_sync_service.dart';
 import '../data/services/config_store.dart';
 import '../data/services/cookie_jar_store.dart';
@@ -483,6 +484,65 @@ class AppController extends ChangeNotifier {
     final session = _active;
     if (accountBusy || _accountInUse(session.id)) return Future.value();
     return session.refreshingAuth ??= _refreshSessionAuth(session);
+  }
+
+  Future<ChroniclePartnerSession?> _prepareChroniclePartnerSession(
+    String id,
+  ) async {
+    final session = await _sessionFor(id);
+    await (session.refreshingAuth ??= _refreshSessionAuth(session));
+    final account = configStore.getAccount(id);
+    if (session.auth?.hasHelperAuth != true) return null;
+    final dzhu = session.cookieJar.getCookiesMapForUrl('https://dzhu.qq.com/');
+    final dnf = session.cookieJar.getCookiesMapForUrl('https://dnf.qq.com/');
+    return ChroniclePartnerSession(
+      account: account,
+      fetcher: session.client.fetch,
+      sessionOpenid: dzhu['appOpenid'] ?? dzhu['openid'] ?? dnf['openid'],
+      sessionAccessToken:
+          dzhu['accessToken'] ?? dzhu['access_token'] ?? dnf['access_token'],
+    );
+  }
+
+  Future<({bool ok, String message})> bindSavedChroniclePartners(
+    String firstId,
+    String secondId,
+  ) async {
+    if (accountBusy ||
+        runInProgress ||
+        _cloudBusy.contains(firstId) ||
+        _cloudBusy.contains(secondId)) {
+      return (ok: false, message: '请等待当前任务结束后再绑定');
+    }
+    if (firstId == secondId ||
+        !accounts.any((account) => account.id == firstId) ||
+        !accounts.any((account) => account.id == secondId)) {
+      return (ok: false, message: '请选择两个已保存的不同 QQ 账号');
+    }
+    _changingAccount = true;
+    notifyListeners();
+    try {
+      final first = await _prepareChroniclePartnerSession(firstId);
+      if (first == null) {
+        return (
+          ok: false,
+          message: '${configStore.getAccount(firstId).displayName} 请先刷新助手登录状态',
+        );
+      }
+      final second = await _prepareChroniclePartnerSession(secondId);
+      if (second == null) {
+        return (
+          ok: false,
+          message: '${configStore.getAccount(secondId).displayName} 请先刷新助手登录状态',
+        );
+      }
+      return await bindChroniclePartners(first: first, second: second);
+    } catch (_) {
+      return (ok: false, message: '搭档绑定暂时失败，请稍后重试');
+    } finally {
+      _changingAccount = false;
+      notifyListeners();
+    }
   }
 
   Future<void> _refreshSessionAuth(_AccountSession session) async {
